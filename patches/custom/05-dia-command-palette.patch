@@ -22,7 +22,7 @@ over BrowserView instead of immediately opening a blank new tab:
  #define IDC_SPELLCHECK_SUGGESTION_0     41000
 --- a/chrome/browser/ui/accelerator_table.cc
 +++ b/chrome/browser/ui/accelerator_table.cc
-@@ -69,7 +69,7 @@ constexpr AcceleratorMapping kAccelerato
+@@ -69,5 +69,5 @@ constexpr AcceleratorMapping kAccelerato
      {ui::VKEY_L, ui::EF_SHIFT_DOWN | ui::EF_PLATFORM_ACCELERATOR,
       IDC_TOGGLE_ZEN_MODE_TOP_CHROME_PIN},
 -    {ui::VKEY_T, ui::EF_PLATFORM_ACCELERATOR, IDC_NEW_TAB},
@@ -39,7 +39,7 @@ over BrowserView instead of immediately opening a blank new tab:
  #include "chrome/browser/ui/lens/lens_overlay_controller.h"
  #include "chrome/browser/ui/managed_ui.h"
  #include "chrome/browser/ui/navigator/browser_navigator.h"
-@@ -1590,6 +1591,12 @@ void BrowserCommandController::HandleCom
+@@ -1590,5 +1591,11 @@ void BrowserCommandController::HandleCom
        }
        break;
      }
@@ -61,7 +61,7 @@ over BrowserView instead of immediately opening a blank new tab:
  #endif  // BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
 --- a/chrome/browser/ui/views/tabs/vertical/dia_folders_view.cc
 +++ b/chrome/browser/ui/views/tabs/vertical/dia_folders_view.cc
-@@ -361,7 +361,7 @@ void DiaFoldersView::Refresh() {
+@@ -361,8 +361,8 @@ void DiaFoldersView::Refresh() {
          base::BindRepeating(
              [](BrowserWindowInterface* b) {
                if (b) {
@@ -478,7 +478,7 @@ over BrowserView instead of immediately opening a blank new tab:
 +END_METADATA
 --- a/chrome/browser/ui/views/tabs/vertical/BUILD.gn
 +++ b/chrome/browser/ui/views/tabs/vertical/BUILD.gn
-@@ -7,6 +7,8 @@ import("//chrome/common/features.gni")
+@@ -7,5 +7,7 @@ import("//chrome/common/features.gni")
  source_set("dia_sidebar") {
    sources = [
 +    "dia_command_palette_view.cc",
@@ -486,7 +486,7 @@ over BrowserView instead of immediately opening a blank new tab:
      "dia_folders_view.cc",
      "dia_folders_view.h",
      "dia_pinned_apps_view.cc",
-@@ -16,12 +18,16 @@ source_set("dia_sidebar") {
+@@ -16,13 +18,17 @@ source_set("dia_sidebar") {
    deps = [
      "//base",
 +    "//base:i18n",

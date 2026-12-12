@@ -18,7 +18,7 @@
  inline constexpr char kHeliumCenteredLocationBar[] =
 --- a/chrome/browser/ui/tabs/tab_strip_prefs.cc
 +++ b/chrome/browser/ui/tabs/tab_strip_prefs.cc
-@@ -41,6 +41,8 @@ void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry) {
+@@ -41,5 +41,7 @@ void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry) {
    registry->RegisterBooleanPref(prefs::kHeliumZenMode, false);
    registry->RegisterBooleanPref(prefs::kHeliumZenModeSidebarPinned, false);
    registry->RegisterBooleanPref(prefs::kHeliumZenModeTopChromePinned, false);
@@ -29,7 +29,7 @@
  void MigrateHoverCardMemoryPref(PrefService* local_prefs) {
 --- a/chrome/browser/ui/helium/BUILD.gn
 +++ b/chrome/browser/ui/helium/BUILD.gn
-@@ -19,3 +19,30 @@ source_set("helium_layout_state_controller") {
+@@ -19,3 +19,29 @@ source_set("helium_layout_state_controller") {
      "//chrome/common:constants",
    ]
  }
@@ -1034,7 +1034,7 @@
  class HeliumLayoutStateController;
  class HistoryClustersSidePanelCoordinator;
  class HistorySidePanelCoordinator;
-@@ -466,6 +467,14 @@ class BrowserWindowFeatures {
+@@ -466,7 +467,15 @@ class BrowserWindowFeatures {
    std::unique_ptr<TabGroupFocusIphController> tab_group_focus_iph_controller_;
    std::unique_ptr<VerticalTabIphController> vertical_tab_iph_controller_;
    std::unique_ptr<HeliumLayoutStateController> helium_layout_state_controller_;
@@ -1059,7 +1059,7 @@
  #include "chrome/browser/ui/immersive/immersive_mode_controller.h"
  #include "chrome/browser/ui/lens/lens_overlay_entry_point_controller.h"
  #include "chrome/browser/ui/omnibox/ai_mode_page_action_controller.h"
-@@ -636,6 +637,10 @@ void BrowserWindowFeatures::Init(BrowserWindowInterface* browser) {
+@@ -636,7 +637,11 @@ void BrowserWindowFeatures::Init(BrowserWindowInterface* browser) {
      helium_layout_state_controller_ =
          GetUserDataFactory().CreateInstance<HeliumLayoutStateController>(
              *browser, browser, profile->GetPrefs());
@@ -1082,7 +1082,7 @@
        "//chrome/browser/ui/send_tab_to_self",
 --- a/chrome/browser/ui/tabs/tab_strip_model.h
 +++ b/chrome/browser/ui/tabs/tab_strip_model.h
-@@ -1188,6 +1188,17 @@ class TabStripModel {
+@@ -1188,7 +1188,18 @@ class TabStripModel {
    std::vector<tabs::TabHandle> GetTabsDiscardedByCommand(
        tabs::TabHandle context_tab) const;
  
@@ -1100,7 +1100,7 @@
    // Returns true if the specified WebContents is a New Tab at the end of
    // the tabstrip. We check for this because opener relationships are _not_
    // forgotten for the New Tab page opened as a result of a New Tab gesture
-@@ -1458,5 +1466,14 @@ class TabStripModel {
+@@ -1458,6 +1469,15 @@ class TabStripModel {
        const std::vector<int>& tab_indices,
        int destination_index) const;
  
@@ -1117,7 +1117,7 @@
    int SetTabPinnedImpl(int indices, bool pinned);
 --- a/chrome/browser/ui/tabs/tab_strip_model.cc
 +++ b/chrome/browser/ui/tabs/tab_strip_model.cc
-@@ -1521,6 +1521,11 @@ void TabStripModel::CloseWebContents(con
+@@ -1521,7 +1521,12 @@ void TabStripModel::CloseWebContents(con
    CHECK(contents);
    CHECK_NE(GetIndexOfWebContents(contents), kNoTab);
  
@@ -1129,7 +1129,7 @@
    if ((close_types & TabCloseTypes::CLOSE_USER_GESTURE) && !closing_all_ &&
        delegate_
            ->HandleUserClosingTabs({GetTabForWebContents(contents)->GetHandle()})
-@@ -3943,6 +3949,15 @@ void TabStripModel::ExecuteCloseTabs(
+@@ -3943,7 +3948,16 @@ void TabStripModel::ExecuteCloseTabs(
    std::vector<tabs::TabHandle> tab_handles_to_close =
        std::move(get_tabs_to_close).Run();
  
@@ -1145,7 +1145,7 @@
    if ((close_types & TabCloseTypes::CLOSE_USER_GESTURE) && !closing_all_) {
      tab_handles_to_close =
          delegate()->HandleUserClosingTabs(std::move(tab_handles_to_close));
-@@ -4298,6 +4298,105 @@ std::vector<tabs::TabHandle> TabStripModel::GetTabsDiscardedByCommand(
+@@ -4298,6 +4312,105 @@ std::vector<tabs::TabHandle> TabStripModel::GetTabsDiscardedByCommand(
    return tabs;
  }
  

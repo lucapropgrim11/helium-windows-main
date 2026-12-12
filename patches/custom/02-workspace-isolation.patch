@@ -1,0 +1,142 @@
+--- a/chrome/browser/ui/helium/workspace_service.h
++++ b/chrome/browser/ui/helium/workspace_service.h
+@@ -14,12 +14,14 @@
+ #include "base/observer_list.h"
+ #include "base/observer_list_types.h"
+ #include "chrome/browser/ui/tabs/tab_strip_model_observer.h"
++#include "content/public/browser/storage_partition_config.h"
+ #include "third_party/skia/include/core/SkColor.h"
+ #include "ui/base/unowned_user_data/scoped_unowned_user_data.h"
+ #include "url/gurl.h"
+ 
+ class BrowserWindowInterface;
+ class PrefService;
++class Profile;
+ 
+ namespace content {
+ class WebContents;
+@@ -75,6 +77,9 @@ class WorkspaceService : public TabStripModelObserver {
+   ~WorkspaceService() override;
+ 
+   static WorkspaceService* From(BrowserWindowInterface* browser_window);
++  static content::StoragePartitionConfig GetStoragePartitionConfigForWorkspace(
++      Profile* profile,
++      const WorkspaceId& workspace_id);
+ 
+   void AddObserver(Observer* observer);
+   void RemoveObserver(Observer* observer);
+--- a/chrome/browser/ui/helium/workspace_service.cc
++++ b/chrome/browser/ui/helium/workspace_service.cc
+@@ -64,6 +64,19 @@ WorkspaceService* WorkspaceService::From(
+                         : nullptr;
+ }
+ 
++// static
++content::StoragePartitionConfig
++WorkspaceService::GetStoragePartitionConfigForWorkspace(
++    Profile* profile,
++    const WorkspaceId& workspace_id) {
++  if (!profile || workspace_id.empty() || workspace_id == kDefaultWorkspaceId) {
++    return content::StoragePartitionConfig::CreateDefault(profile);
++  }
++  return content::StoragePartitionConfig::Create(
++      profile, "workspace_" + workspace_id, /*partition_name=*/"",
++      /*in_memory=*/profile->IsOffTheRecord());
++}
++
+ void WorkspaceService::AddObserver(Observer* observer) {
+   observers_.AddObserver(observer);
+ }
+@@ -238,6 +251,11 @@ content::WebContents* WorkspaceService::LaunchOrFocusPinnedApp(
+ 
+   NavigateParams params(browser_window_, url, ui::PAGE_TRANSITION_AUTO_BOOKMARK);
+   params.disposition = WindowOpenDisposition::NEW_FOREGROUND_TAB;
++  if (!active_workspace_id_.empty() &&
++      active_workspace_id_ != kDefaultWorkspaceId) {
++    params.storage_partition_config = GetStoragePartitionConfigForWorkspace(
++        browser_window_->GetProfile(), active_workspace_id_);
++  }
+   Navigate(&params);
+   return params.navigated_or_inserted_contents;
+ }
+@@ -470,5 +488,10 @@ content::WebContents* WorkspaceService::OpenOrFocusUrlInActiveWorkspace(
+   NavigateParams params(browser_window_, url, ui::PAGE_TRANSITION_TYPED);
+   params.disposition = WindowOpenDisposition::NEW_FOREGROUND_TAB;
++  if (!active_workspace_id_.empty() &&
++      active_workspace_id_ != kDefaultWorkspaceId) {
++    params.storage_partition_config = GetStoragePartitionConfigForWorkspace(
++        browser_window_->GetProfile(), active_workspace_id_);
++  }
+   Navigate(&params);
+   return params.navigated_or_inserted_contents;
+ }
+@@ -514,5 +537,10 @@ content::WebContents* WorkspaceService::OpenSearchOrUrlInActiveWorkspace(
+   NavigateParams params(browser_window_, target_url, ui::PAGE_TRANSITION_TYPED);
+   params.disposition = WindowOpenDisposition::NEW_FOREGROUND_TAB;
++  if (!active_workspace_id_.empty() &&
++      active_workspace_id_ != kDefaultWorkspaceId) {
++    params.storage_partition_config = GetStoragePartitionConfigForWorkspace(
++        browser_window_->GetProfile(), active_workspace_id_);
++  }
+   Navigate(&params);
+   return params.navigated_or_inserted_contents;
+ }
+@@ -780,5 +808,9 @@ void WorkspaceService::ActivateOrCreateTabForWorkspace(
+   NavigateParams params(browser_window_, GURL("chrome://newtab/"),
+                         ui::PAGE_TRANSITION_TYPED);
+   params.disposition = WindowOpenDisposition::NEW_FOREGROUND_TAB;
++  if (!workspace_id.empty() && workspace_id != kDefaultWorkspaceId) {
++    params.storage_partition_config = GetStoragePartitionConfigForWorkspace(
++        browser_window_->GetProfile(), workspace_id);
++  }
+   Navigate(&params);
+ }
+--- a/chrome/browser/ui/navigator/browser_navigator.cc
++++ b/chrome/browser/ui/navigator/browser_navigator.cc
+@@ -39,6 +39,7 @@
+ #include "chrome/browser/ui/browser_window/public/create_browser_window.h"
+ #include "chrome/browser/ui/browser_window/public/profile_browser_collection.h"
+ #include "chrome/browser/ui/helium/helium_layout_state_controller.h"
++#include "chrome/browser/ui/helium/workspace_service.h"
+ #include "chrome/browser/ui/incognito_allowed_url.h"
+ #include "chrome/browser/ui/location_bar/location_bar.h"
+ #include "chrome/browser/ui/navigator/browser_navigator_params.h"
+@@ -581,11 +582,21 @@ std::unique_ptr<content::WebContents> CreateTargetContents(
+     const NavigateParams& params,
+     const GURL& url) {
++  std::optional<content::StoragePartitionConfig> partition_config =
++      containers::GetStoragePartitionConfigToInherit(params);
++  if (!partition_config && params.browser) {
++    if (auto* workspace_service = WorkspaceService::From(params.browser)) {
++      const WorkspaceId& active_id = workspace_service->GetActiveWorkspaceId();
++      if (!active_id.empty() && active_id != kDefaultWorkspaceId) {
++        partition_config =
++            WorkspaceService::GetStoragePartitionConfigForWorkspace(
++                params.browser->GetProfile(), active_id);
++      }
++    }
++  }
+   scoped_refptr<content::SiteInstance> initial_site_instance_for_new_contents =
+       params.opener ? params.opener->GetSiteInstance()
+                     : tab_util::GetSiteInstanceForNewTab(
+-                          params.browser->GetProfile(), url,
+-                          containers::GetStoragePartitionConfigToInherit(
+-                              params));
++                          params.browser->GetProfile(), url, partition_config);
+ 
+   WebContents::CreateParams create_params(
+       params.browser->GetProfile(), initial_site_instance_for_new_contents);
+--- a/chrome/browser/chrome_content_browser_client.cc
++++ b/chrome/browser/chrome_content_browser_client.cc
+@@ -1868,8 +1868,11 @@ ChromeContentBrowserClient::GetStoragePartitionConfigForSite(
+ 
+ bool ChromeContentBrowserClient::ShouldInheritStoragePartition(
+     const content::StoragePartitionConfig& partition_config) {
++  if (partition_config.partition_domain().starts_with("workspace_")) {
++    return true;
++  }
+   return base::FeatureList::IsEnabled(containers::features::kContainers) &&
+          containers::IsContainersStoragePartition(partition_config);
+ }
+ 
+ bool ChromeContentBrowserClient::ShouldUseDefaultHostZoomMapForStoragePartition(

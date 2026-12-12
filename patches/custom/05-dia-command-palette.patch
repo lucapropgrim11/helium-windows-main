@@ -1,0 +1,505 @@
+From: helium-workspace-team <dev@helium.local>
+Subject: [PATCH 05/05] Dia-inspired centered floating command palette on Ctrl+T
+
+Overrides Ctrl+T (IDC_DIA_COMMAND_PALETTE) and the sidebar "+ New Tab"
+action to open a centered floating modal search bar (DiaCommandPaletteView)
+over BrowserView instead of immediately opening a blank new tab:
+- Dark elevated rounded card (#1E1F22, 1px #34363B border, 12px radius).
+- Search/address input with live suggestions from active workspace tabs,
+  folder/pinned URLs, bookmarks, and URL/search fallback.
+- Enter opens/focuses in the active workspace with Patch 02 isolation;
+  Esc or clicking outside dismisses without opening any tab.
+
+--- a/chrome/app/chrome_command_ids.h
++++ b/chrome/app/chrome_command_ids.h
+@@ -305,6 +305,7 @@
+ #define IDC_SELECT_WORKSPACE_6 40716
+ #define IDC_SELECT_WORKSPACE_7 40717
+ #define IDC_SELECT_WORKSPACE_8 40718
++#define IDC_DIA_COMMAND_PALETTE 40719
+ 
+ // Spell-check
+ #define IDC_SPELLCHECK_SUGGESTION_0     41000
+--- a/chrome/browser/ui/accelerator_table.cc
++++ b/chrome/browser/ui/accelerator_table.cc
+@@ -69,7 +69,7 @@ constexpr AcceleratorMapping kAccelerato
+     {ui::VKEY_L, ui::EF_SHIFT_DOWN | ui::EF_PLATFORM_ACCELERATOR,
+      IDC_TOGGLE_ZEN_MODE_TOP_CHROME_PIN},
+-    {ui::VKEY_T, ui::EF_PLATFORM_ACCELERATOR, IDC_NEW_TAB},
++    {ui::VKEY_T, ui::EF_PLATFORM_ACCELERATOR, IDC_DIA_COMMAND_PALETTE},
+     {ui::VKEY_O, ui::EF_PLATFORM_ACCELERATOR, IDC_OPEN_FILE},
+     {ui::VKEY_P, ui::EF_PLATFORM_ACCELERATOR, IDC_PRINT},
+--- a/chrome/browser/ui/browser_command_controller.cc
++++ b/chrome/browser/ui/browser_command_controller.cc
+@@ -76,6 +76,7 @@
+ #include "chrome/browser/ui/fullscreen/browser_window_fullscreen_controller.h"
+ #include "chrome/browser/ui/helium/helium_layout_state_controller.h"
+ #include "chrome/browser/ui/helium/workspace_service.h"
++#include "chrome/browser/ui/views/tabs/vertical/dia_command_palette_view.h"
+ #include "chrome/browser/ui/lens/lens_overlay_controller.h"
+ #include "chrome/browser/ui/managed_ui.h"
+ #include "chrome/browser/ui/navigator/browser_navigator.h"
+@@ -1590,6 +1591,12 @@ void BrowserCommandController::HandleCom
+       }
+       break;
+     }
++    case IDC_DIA_COMMAND_PALETTE: {
++      if (auto* browser_view = BrowserView::GetBrowserViewForBrowser(browser_)) {
++        DiaCommandPaletteView::Show(browser_view, browser_);
++      }
++      break;
++    }
+     // Hosted App commands
+     case IDC_COPY_URL:
+@@ -2180,6 +2187,7 @@ void BrowserCommandController::InitComma
+   for (int cmd = IDC_SELECT_WORKSPACE_0; cmd <= IDC_SELECT_WORKSPACE_8; ++cmd) {
+     command_updater_->UpdateCommandEnabled(cmd, normal_window);
+   }
++  command_updater_->UpdateCommandEnabled(IDC_DIA_COMMAND_PALETTE, normal_window);
+ #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+   command_updater_->UpdateCommandEnabled(IDC_SCHEDULED_RESTART_DIALOG, true);
+ #endif  // BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
+--- a/chrome/browser/ui/views/tabs/vertical/dia_folders_view.cc
++++ b/chrome/browser/ui/views/tabs/vertical/dia_folders_view.cc
+@@ -361,7 +361,7 @@ void DiaFoldersView::Refresh() {
+         base::BindRepeating(
+             [](BrowserWindowInterface* b) {
+               if (b) {
+                 chrome::ExecuteCommand(b->GetBrowserForMigrationOnly(),
+-                                       IDC_NEW_TAB);
++                                       IDC_DIA_COMMAND_PALETTE);
+               }
+             },
+             base::Unretained(browser_)),
+--- /dev/null
++++ b/chrome/browser/ui/views/tabs/vertical/dia_command_palette_view.h
+@@ -0,0 +1,68 @@
++// Copyright 2026 The Helium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_UI_VIEWS_TABS_VERTICAL_DIA_COMMAND_PALETTE_VIEW_H_
++#define CHROME_BROWSER_UI_VIEWS_TABS_VERTICAL_DIA_COMMAND_PALETTE_VIEW_H_
++
++#include <string>
++#include <vector>
++
++#include "base/memory/raw_ptr.h"
++#include "ui/base/metadata/metadata_header_macros.h"
++#include "ui/views/controls/textfield/textfield_controller.h"
++#include "ui/views/widget/widget_delegate.h"
++#include "url/gurl.h"
++
++class BrowserWindowInterface;
++
++namespace views {
++class FlexLayoutView;
++class Textfield;
++class View;
++}  // namespace views
++
++// Centered floating modal search bar triggered by Ctrl+T or "+ New Tab".
++// Displays live suggestions from open workspace tabs, pinned/folder URLs,
++// bookmarks, and direct URL/search fallback, opening in the active workspace.
++class DiaCommandPaletteView : public views::WidgetDelegateView,
++                              public views::TextfieldController {
++  METADATA_HEADER(DiaCommandPaletteView, views::WidgetDelegateView)
++
++ public:
++  struct SuggestionItem {
++    std::u16string title;
++    std::u16string subtitle;
++    std::u16string action_input;
++    GURL url;
++  };
++
++  static void Show(views::View* anchor_view, BrowserWindowInterface* browser);
++
++  explicit DiaCommandPaletteView(BrowserWindowInterface* browser);
++  DiaCommandPaletteView(const DiaCommandPaletteView&) = delete;
++  DiaCommandPaletteView& operator=(const DiaCommandPaletteView&) = delete;
++  ~DiaCommandPaletteView() override;
++
++  // views::WidgetDelegateView:
++  views::View* GetInitiallyFocusedView() override;
++  void OnWidgetActivationChanged(views::Widget* widget, bool active) override;
++
++  // views::TextfieldController:
++  void ContentsChanged(views::Textfield* sender,
++                       const std::u16string& new_contents) override;
++  bool HandleKeyEvent(views::Textfield* sender,
++                      const ui::KeyEvent& key_event) override;
++
++ private:
++  void UpdateSuggestions(const std::u16string& query);
++  void RebuildSuggestionRows();
++  void ExecuteSelected();
++  void Dismiss();
++
++  raw_ptr<BrowserWindowInterface> browser_ = nullptr;
++  raw_ptr<views::Textfield> search_field_ = nullptr;
++  raw_ptr<views::View> divider_ = nullptr;
++  raw_ptr<views::FlexLayoutView> results_container_ = nullptr;
++  std::vector<SuggestionItem> suggestions_;
++  size_t selected_index_ = 0;
++};
++
++#endif  // CHROME_BROWSER_UI_VIEWS_TABS_VERTICAL_DIA_COMMAND_PALETTE_VIEW_H_
+--- /dev/null
++++ b/chrome/browser/ui/views/tabs/vertical/dia_command_palette_view.cc
+@@ -0,0 +1,329 @@
++// Copyright 2026 The Helium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/ui/views/tabs/vertical/dia_command_palette_view.h"
++
++#include <algorithm>
++
++#include "base/functional/bind.h"
++#include "base/i18n/case_conversion.h"
++#include "base/strings/string_util.h"
++#include "base/strings/utf_string_conversions.h"
++#include "chrome/browser/bookmarks/bookmark_model_factory.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "chrome/browser/ui/helium/workspace_service.h"
++#include "components/bookmarks/browser/bookmark_model.h"
++#include "components/bookmarks/browser/bookmark_utils.h"
++#include "components/bookmarks/browser/titled_url_match.h"
++#include "components/tabs/public/tab_interface.h"
++#include "content/public/browser/web_contents.h"
++#include "ui/base/metadata/metadata_impl_macros.h"
++#include "ui/events/event.h"
++#include "ui/events/keycodes/keyboard_codes.h"
++#include "ui/gfx/geometry/insets.h"
++#include "ui/gfx/geometry/rect.h"
++#include "ui/views/background.h"
++#include "ui/views/border.h"
++#include "ui/views/controls/button/label_button.h"
++#include "ui/views/controls/highlight_path_generator.h"
++#include "ui/views/controls/label.h"
++#include "ui/views/controls/separator.h"
++#include "ui/views/controls/textfield/textfield.h"
++#include "ui/views/layout/box_layout.h"
++#include "ui/views/layout/flex_layout_view.h"
++#include "ui/views/view_class_properties.h"
++#include "ui/views/widget/widget.h"
++
++namespace {
++
++constexpr int kPaletteWidth = 580;
++constexpr int kPaletteCornerRadius = 12;
++constexpr int kMaxSuggestions = 7;
++constexpr SkColor kCardBgColor = SkColorSetRGB(0x1E, 0x1F, 0x22);
++constexpr SkColor kCardBorderColor = SkColorSetRGB(0x34, 0x36, 0x3B);
++constexpr SkColor kRowSelectedBg = SkColorSetRGB(0x2B, 0x2D, 0x31);
++constexpr SkColor kTextPrimary = SkColorSetRGB(0xEC, 0xEE, 0xEF);
++constexpr SkColor kTextSecondary = SkColorSetRGB(0x9A, 0xA0, 0xA6);
++
++}  // namespace
++
++// static
++void DiaCommandPaletteView::Show(views::View* anchor_view,
++                                 BrowserWindowInterface* browser) {
++  if (!anchor_view || !anchor_view->GetWidget() || !browser) {
++    return;
++  }
++
++  auto delegate = std::make_unique<DiaCommandPaletteView>(browser);
++  DiaCommandPaletteView* raw_delegate = delegate.get();
++
++  views::Widget::InitParams params(
++      views::Widget::InitParams::CLIENT_OWNS_WIDGET,
++      views::Widget::InitParams::TYPE_WINDOW_FRAMELESS);
++  params.delegate = delegate.release();
++  params.parent = anchor_view->GetWidget()->GetNativeView();
++  params.opacity = views::Widget::InitParams::WindowOpacity::kTranslucent;
++  params.activatable = views::Widget::InitParams::Activatable::kYes;
++  params.shadow_type = views::Widget::InitParams::ShadowType::kDrop;
++
++  auto* widget = new views::Widget();
++  widget->Init(std::move(params));
++
++  const gfx::Rect parent_bounds =
++      anchor_view->GetWidget()->GetWindowBoundsInScreen();
++  const gfx::Size pref = raw_delegate->GetPreferredSize();
++  const int x = parent_bounds.x() + (parent_bounds.width() - kPaletteWidth) / 2;
++  const int y = parent_bounds.y() + std::max(72, parent_bounds.height() / 5);
++  widget->SetBounds(gfx::Rect(x, y, kPaletteWidth, pref.height()));
++  widget->Show();
++}
++
++DiaCommandPaletteView::DiaCommandPaletteView(BrowserWindowInterface* browser)
++    : browser_(browser) {
++  SetOwnedByWidget(views::WidgetDelegate::OwnedByWidgetPassKey());
++  SetBackground(
++      views::CreateRoundedRectBackground(kCardBgColor, kPaletteCornerRadius));
++  SetBorder(views::CreateRoundedRectBorder(1, kPaletteCornerRadius,
++                                           kCardBorderColor));
++
++  auto* layout = SetLayoutManager(std::make_unique<views::BoxLayout>(
++      views::BoxLayout::Orientation::kVertical));
++  layout->set_cross_axis_alignment(
++      views::BoxLayout::CrossAxisAlignment::kStretch);
++
++  auto* search_row = AddChildView(std::make_unique<views::FlexLayoutView>());
++  search_row->SetOrientation(views::LayoutOrientation::kHorizontal);
++  search_row->SetCrossAxisAlignment(views::LayoutAlignment::kCenter);
++  search_row->SetInteriorMargin(gfx::Insets::VH(12, 16));
++
++  auto* icon_label = search_row->AddChildView(
++      std::make_unique<views::Label>(u"\xD83D\xDD0D"));
++  icon_label->SetEnabledColor(kTextSecondary);
++  icon_label->SetProperty(views::kMarginsKey, gfx::Insets::TLBR(0, 0, 0, 10));
++
++  search_field_ = search_row->AddChildView(std::make_unique<views::Textfield>());
++  search_field_->set_controller(this);
++  search_field_->SetPlaceholderText(u"Search or enter address");
++  search_field_->SetBorder(views::CreateEmptyBorder(gfx::Insets()));
++  search_field_->SetBackgroundColor(kCardBgColor);
++  search_field_->SetTextColor(kTextPrimary);
++  search_field_->SetFontList(
++      search_field_->GetFontList().DeriveWithSizeDelta(2));
++  search_field_->SetProperty(
++      views::kFlexBehaviorKey,
++      views::FlexSpecification(views::MinimumFlexSizeRule::kScaleToZero,
++                               views::MaximumFlexSizeRule::kUnbounded));
++
++  divider_ = AddChildView(std::make_unique<views::Separator>());
++  divider_->SetColorId(ui::kColorSeparator);
++
++  results_container_ =
++      AddChildView(std::make_unique<views::FlexLayoutView>());
++  results_container_->SetOrientation(views::LayoutOrientation::kVertical);
++  results_container_->SetInteriorMargin(gfx::Insets::VH(6, 8));
++
++  UpdateSuggestions(u"");
++}
++
++DiaCommandPaletteView::~DiaCommandPaletteView() = default;
++
++views::View* DiaCommandPaletteView::GetInitiallyFocusedView() {
++  return search_field_;
++}
++
++void DiaCommandPaletteView::OnWidgetActivationChanged(views::Widget* widget,
++                                                      bool active) {
++  if (!active) {
++    Dismiss();
++  }
++}
++
++void DiaCommandPaletteView::ContentsChanged(
++    views::Textfield* sender,
++    const std::u16string& new_contents) {
++  UpdateSuggestions(new_contents);
++}
++
++bool DiaCommandPaletteView::HandleKeyEvent(views::Textfield* sender,
++                                           const ui::KeyEvent& key_event) {
++  if (key_event.type() != ui::EventType::kKeyPressed) {
++    return false;
++  }
++  switch (key_event.key_code()) {
++    case ui::VKEY_ESCAPE:
++      Dismiss();
++      return true;
++    case ui::VKEY_RETURN:
++      ExecuteSelected();
++      return true;
++    case ui::VKEY_DOWN:
++      if (!suggestions_.empty()) {
++        selected_index_ = (selected_index_ + 1) % suggestions_.size();
++        RebuildSuggestionRows();
++      }
++      return true;
++    case ui::VKEY_UP:
++      if (!suggestions_.empty()) {
++        selected_index_ = (selected_index_ + suggestions_.size() - 1) %
++                          suggestions_.size();
++        RebuildSuggestionRows();
++      }
++      return true;
++    default:
++      return false;
++  }
++}
++
++void DiaCommandPaletteView::UpdateSuggestions(const std::u16string& query) {
++  suggestions_.clear();
++  selected_index_ = 0;
++  const std::u16string lower_q = base::i18n::ToLower(query);
++
++  if (auto* ws = WorkspaceService::From(browser_)) {
++    const WorkspaceId& active_id = ws->GetActiveWorkspaceId();
++    for (tabs::TabInterface* tab : ws->GetTabsInWorkspace(active_id)) {
++      content::WebContents* wc = tab ? tab->GetContents() : nullptr;
++      if (!wc) {
++        continue;
++      }
++      const std::u16string title = wc->GetTitle();
++      const GURL& url = wc->GetVisibleURL();
++      const std::u16string host = base::UTF8ToUTF16(url.host());
++      if (lower_q.empty() ||
++          base::i18n::ToLower(title).find(lower_q) != std::u16string::npos ||
++          base::i18n::ToLower(host).find(lower_q) != std::u16string::npos) {
++        suggestions_.push_back(
++            {title.empty() ? host : title, host,
++             base::UTF8ToUTF16(url.spec()), url});
++        if (suggestions_.size() >= kMaxSuggestions) {
++          break;
++        }
++      }
++    }
++
++    if (suggestions_.size() < kMaxSuggestions) {
++      if (const WorkspaceConfig* active = ws->GetWorkspaceById(active_id)) {
++        auto maybe_add_url = [&](const GURL& url,
++                                 const std::u16string& fallback_title) {
++          if (!url.is_valid() || suggestions_.size() >= kMaxSuggestions) {
++            return;
++          }
++          const std::u16string host = base::UTF8ToUTF16(url.host());
++          const std::u16string title =
++              fallback_title.empty() ? host : fallback_title;
++          if (!lower_q.empty() &&
++              base::i18n::ToLower(title).find(lower_q) ==
++                  std::u16string::npos &&
++              base::i18n::ToLower(host).find(lower_q) ==
++                  std::u16string::npos) {
++            return;
++          }
++          for (const auto& existing : suggestions_) {
++            if (existing.url.EqualsIgnoringRef(url)) {
++              return;
++            }
++          }
++          suggestions_.push_back(
++              {title, host, base::UTF8ToUTF16(url.spec()), url});
++        };
++        for (const GURL& app_url : active->pinned_app_urls) {
++          maybe_add_url(app_url, u"");
++        }
++        for (const WorkspaceFolder& folder : active->folders) {
++          for (const GURL& furl : folder.tab_urls) {
++            maybe_add_url(furl, u"");
++          }
++        }
++      }
++    }
++  }
++
++  if (!lower_q.empty() && suggestions_.size() < kMaxSuggestions) {
++    if (bookmarks::BookmarkModel* bm =
++            BookmarkModelFactory::GetForBrowserContext(browser_->GetProfile())) {
++      std::vector<bookmarks::TitledUrlMatch> matches;
++      bm->GetBookmarksMatching(query, kMaxSuggestions - suggestions_.size(),
++                               &matches);
++      for (const auto& m : matches) {
++        const GURL url = m.node->GetTitledUrlNodeUrl();
++        suggestions_.push_back({m.node->GetTitledUrlNodeTitle(),
++                                base::UTF8ToUTF16(url.host()),
++                                base::UTF8ToUTF16(url.spec()), url});
++      }
++    }
++  }
++
++  if (!query.empty()) {
++    suggestions_.push_back(
++        {query, u"Search or open URL in workspace", query, GURL()});
++  }
++
++  RebuildSuggestionRows();
++}
++
++void DiaCommandPaletteView::RebuildSuggestionRows() {
++  results_container_->RemoveAllChildViews();
++  const bool has_rows = !suggestions_.empty();
++  divider_->SetVisible(has_rows);
++  results_container_->SetVisible(has_rows);
++
++  for (size_t i = 0; i < suggestions_.size(); ++i) {
++    const SuggestionItem& item = suggestions_[i];
++    const std::u16string row_text =
++        item.subtitle.empty() ? item.title
++                              : (item.title + u" \u2014 " + item.subtitle);
++    auto btn = std::make_unique<views::LabelButton>(
++        base::BindRepeating(
++            [](DiaCommandPaletteView* self, size_t idx) {
++              self->selected_index_ = idx;
++              self->ExecuteSelected();
++            },
++            base::Unretained(this), i),
++        row_text);
++    btn->SetHorizontalAlignment(gfx::ALIGN_LEFT);
++    btn->SetMinSize(gfx::Size(0, 34));
++    btn->SetBorder(views::CreateEmptyBorder(gfx::Insets::VH(6, 10)));
++    btn->SetEnabledTextColors(kTextPrimary);
++    views::InstallRoundRectHighlightPathGenerator(btn.get(), gfx::Insets(), 8);
++    if (i == selected_index_) {
++      btn->SetBackground(
++          views::CreateRoundedRectBackground(kRowSelectedBg, 8));
++    }
++    results_container_->AddChildView(std::move(btn));
++  }
++
++  if (GetWidget()) {
++    const gfx::Rect current = GetWidget()->GetWindowBoundsInScreen();
++    const gfx::Size pref = GetPreferredSize();
++    GetWidget()->SetBounds(
++        gfx::Rect(current.x(), current.y(), kPaletteWidth, pref.height()));
++  }
++}
++
++void DiaCommandPaletteView::ExecuteSelected() {
++  if (auto* ws = WorkspaceService::From(browser_)) {
++    if (selected_index_ < suggestions_.size()) {
++      const SuggestionItem& item = suggestions_[selected_index_];
++      if (item.url.is_valid()) {
++        ws->OpenOrFocusUrlInActiveWorkspace(item.url);
++      } else {
++        ws->OpenSearchOrUrlInActiveWorkspace(item.action_input);
++      }
++    } else if (!search_field_->GetText().empty()) {
++      ws->OpenSearchOrUrlInActiveWorkspace(search_field_->GetText());
++    }
++  }
++  Dismiss();
++}
++
++void DiaCommandPaletteView::Dismiss() {
++  if (GetWidget() && !GetWidget()->IsClosed()) {
++    GetWidget()->Close();
++  }
++}
++
++BEGIN_METADATA(DiaCommandPaletteView)
++END_METADATA
+--- a/chrome/browser/ui/views/tabs/vertical/BUILD.gn
++++ b/chrome/browser/ui/views/tabs/vertical/BUILD.gn
+@@ -7,6 +7,8 @@ import("//chrome/common/features.gni")
+ source_set("dia_sidebar") {
+   sources = [
++    "dia_command_palette_view.cc",
++    "dia_command_palette_view.h",
+     "dia_folders_view.cc",
+     "dia_folders_view.h",
+     "dia_pinned_apps_view.cc",
+@@ -16,12 +18,16 @@ source_set("dia_sidebar") {
+   deps = [
+     "//base",
++    "//base:i18n",
+     "//chrome/app:command_ids",
++    "//chrome/browser/bookmarks",
++    "//chrome/browser/profiles:profile",
+     "//chrome/browser/ui:browser_commands",
+     "//chrome/browser/ui:layout_constants",
+     "//chrome/browser/ui/browser_window:public",
+     "//chrome/browser/ui/color:color_headers",
+     "//chrome/browser/ui/helium:workspace_service",
+     "//chrome/browser/ui/tabs:tab_strip",
++    "//components/bookmarks/browser",
+     "//components/tabs:public",
+     "//content/public/browser",
+     "//ui/base",

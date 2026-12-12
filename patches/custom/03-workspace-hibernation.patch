@@ -1,0 +1,226 @@
+--- a/chrome/browser/ui/helium/BUILD.gn
++++ b/chrome/browser/ui/helium/BUILD.gn
+@@ -43,5 +43,27 @@ source_set("workspace_service") {
+     "//components/search_engines",
+     "//components/sessions",
+     "//components/url_formatter",
+   ]
+ }
++
++source_set("workspace_hibernation_controller") {
++  sources = [
++    "workspace_hibernation_controller.cc",
++    "workspace_hibernation_controller.h",
++  ]
++  public_deps = [
++    ":workspace_service",
++    "//base",
++  ]
++  deps = [
++    "//chrome/browser/performance_manager/public/user_tuning",
++    "//chrome/browser/resource_coordinator:mojo_bindings",
++    "//chrome/browser/ui/browser_window",
++    "//chrome/browser/ui/tabs:tab_strip",
++    "//components/download/public/common:public",
++    "//components/performance_manager",
++    "//components/tabs:public",
++    "//content/public/browser",
++    "//ui/base/unowned_user_data",
++  ]
++}
+--- /dev/null
++++ b/chrome/browser/ui/helium/workspace_hibernation_controller.h
+@@ -0,0 +1,43 @@
++// Copyright 2026 The Helium Authors
++// You can use, redistribute, and/or modify this source code under
++// the terms of the GPL-3.0 license that can be found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_UI_HELIUM_WORKSPACE_HIBERNATION_CONTROLLER_H_
++#define CHROME_BROWSER_UI_HELIUM_WORKSPACE_HIBERNATION_CONTROLLER_H_
++
++#include "base/memory/raw_ptr.h"
++#include "base/scoped_observation.h"
++#include "chrome/browser/ui/helium/workspace_service.h"
++
++class BrowserWindowInterface;
++
++namespace content {
++class WebContents;
++}  // namespace content
++
++// Automatically hibernates (discards) tabs in a workspace when the user
++// switches away from it, skipping tabs with active audio or active downloads.
++class WorkspaceHibernationController : public WorkspaceService::Observer {
++ public:
++  WorkspaceHibernationController(BrowserWindowInterface* browser_window,
++                                 WorkspaceService* workspace_service);
++  WorkspaceHibernationController(const WorkspaceHibernationController&) =
++      delete;
++  WorkspaceHibernationController& operator=(
++      const WorkspaceHibernationController&) = delete;
++  ~WorkspaceHibernationController() override;
++
++  // WorkspaceService::Observer:
++  void OnActiveWorkspaceChanged(const WorkspaceId& old_workspace_id,
++                                const WorkspaceId& new_workspace_id) override;
++
++ private:
++  bool HasActiveDownload(content::WebContents* contents) const;
++
++  const raw_ptr<BrowserWindowInterface> browser_window_;
++  const raw_ptr<WorkspaceService> workspace_service_;
++  base::ScopedObservation<WorkspaceService, WorkspaceService::Observer>
++      workspace_observation_{this};
++};
++
++#endif  // CHROME_BROWSER_UI_HELIUM_WORKSPACE_HIBERNATION_CONTROLLER_H_
+--- /dev/null
++++ b/chrome/browser/ui/helium/workspace_hibernation_controller.cc
+@@ -0,0 +1,97 @@
++// Copyright 2026 The Helium Authors
++// You can use, redistribute, and/or modify this source code under
++// the terms of the GPL-3.0 license that can be found in the LICENSE file.
++
++#include "chrome/browser/ui/helium/workspace_hibernation_controller.h"
++
++#include <vector>
++
++#include "chrome/browser/performance_manager/policies/discard_eligibility_policy.h"
++#include "chrome/browser/performance_manager/public/user_tuning/user_tuning_utils.h"
++#include "chrome/browser/resource_coordinator/lifecycle_unit_state.mojom.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "chrome/browser/ui/tabs/tab_strip_model.h"
++#include "components/download/public/common/download_item.h"
++#include "components/performance_manager/public/performance_manager.h"
++#include "components/tabs/public/tab_interface.h"
++#include "content/public/browser/browser_context.h"
++#include "content/public/browser/download_item_utils.h"
++#include "content/public/browser/download_manager.h"
++#include "content/public/browser/web_contents.h"
++
++WorkspaceHibernationController::WorkspaceHibernationController(
++    BrowserWindowInterface* browser_window,
++    WorkspaceService* workspace_service)
++    : browser_window_(browser_window),
++      workspace_service_(workspace_service) {
++  if (workspace_service_) {
++    workspace_observation_.Observe(workspace_service_);
++  }
++}
++
++WorkspaceHibernationController::~WorkspaceHibernationController() = default;
++
++void WorkspaceHibernationController::OnActiveWorkspaceChanged(
++    const WorkspaceId& old_workspace_id,
++    const WorkspaceId& new_workspace_id) {
++  if (!workspace_service_ || old_workspace_id.empty() ||
++      old_workspace_id == new_workspace_id ||
++      !performance_manager::PerformanceManager::IsAvailable()) {
++    return;
++  }
++
++  auto* const eligibility_policy =
++      performance_manager::policies::DiscardEligibilityPolicy::GetFromGraph(
++          performance_manager::PerformanceManager::GetGraph());
++  if (!eligibility_policy) {
++    return;
++  }
++
++  for (tabs::TabInterface* tab :
++       workspace_service_->GetTabsInWorkspace(old_workspace_id)) {
++    if (!tab) {
++      continue;
++    }
++    content::WebContents* wc = tab->GetContents();
++    if (!wc || wc->WasDiscarded() || wc->IsCurrentlyAudible() ||
++        HasActiveDownload(wc)) {
++      continue;
++    }
++
++    base::WeakPtr<performance_manager::PageNode> page_node =
++        performance_manager::PerformanceManager::
++            GetPrimaryPageNodeForWebContents(wc);
++    if (!page_node) {
++      continue;
++    }
++
++    if (eligibility_policy->CanDiscard(
++            page_node.get(), ::mojom::LifecycleUnitDiscardReason::URGENT,
++            /*ignore_recent_visibility=*/true) !=
++        performance_manager::policies::CanDiscardResult::kEligible) {
++      continue;
++    }
++
++    performance_manager::user_tuning::DiscardPage(
++        page_node.get(), ::mojom::LifecycleUnitDiscardReason::EXTERNAL,
++        /*ignore_minimum_time_in_background=*/true);
++  }
++}
++
++bool WorkspaceHibernationController::HasActiveDownload(
++    content::WebContents* contents) const {
++  content::DownloadManager* dm =
++      contents->GetBrowserContext()->GetDownloadManager();
++  if (!dm || dm->InProgressCount() == 0) {
++    return false;
++  }
++  std::vector<download::DownloadItem*> items;
++  dm->GetAllDownloads(&items);
++  for (download::DownloadItem* item : items) {
++    if (item->GetState() == download::DownloadItem::IN_PROGRESS &&
++        content::DownloadItemUtils::GetWebContents(item) == contents) {
++      return true;
++    }
++  }
++  return false;
++}
+--- a/chrome/browser/ui/browser_window/public/browser_window_features.h
++++ b/chrome/browser/ui/browser_window/public/browser_window_features.h
+@@ -81,6 +81,7 @@ class FindBarController;
+ class FindBarOwner;
+ class FullscreenControlHost;
+ class WorkspaceService;
++class WorkspaceHibernationController;
+ class HeliumLayoutStateController;
+ class HistoryClustersSidePanelCoordinator;
+ class HistorySidePanelCoordinator;
+@@ -468,6 +469,8 @@ class BrowserWindowFeatures {
+   std::unique_ptr<VerticalTabIphController> vertical_tab_iph_controller_;
+   std::unique_ptr<HeliumLayoutStateController> helium_layout_state_controller_;
+   std::unique_ptr<WorkspaceService> workspace_service_;
++  std::unique_ptr<WorkspaceHibernationController>
++      workspace_hibernation_controller_;
+ 
+  public:
+   WorkspaceService* workspace_service() const {
+--- a/chrome/browser/ui/browser_window/internal/browser_window_features.cc
++++ b/chrome/browser/ui/browser_window/internal/browser_window_features.cc
+@@ -83,6 +83,7 @@
+ #include "chrome/browser/ui/fullscreen/browser_window_fullscreen_controller.h"
+ #include "chrome/browser/ui/helium/helium_layout_state_controller.h"
+ #include "chrome/browser/ui/helium/workspace_service.h"
++#include "chrome/browser/ui/helium/workspace_hibernation_controller.h"
+ #include "chrome/browser/ui/immersive/immersive_mode_controller.h"
+ #include "chrome/browser/ui/lens/lens_overlay_entry_point_controller.h"
+ #include "chrome/browser/ui/omnibox/ai_mode_page_action_controller.h"
+@@ -641,6 +642,10 @@ void BrowserWindowFeatures::Init(BrowserWindowInterface* browser) {
+     workspace_service_ =
+         GetUserDataFactory().CreateInstance<WorkspaceService>(
+             *browser, browser, profile->GetPrefs());
++
++    workspace_hibernation_controller_ =
++        std::make_unique<WorkspaceHibernationController>(
++            browser, workspace_service_.get());
+ 
+     vertical_tab_strip_state_controller_ =
+         GetUserDataFactory()
+--- a/chrome/browser/ui/browser_window/internal/BUILD.gn
++++ b/chrome/browser/ui/browser_window/internal/BUILD.gn
+@@ -113,6 +113,7 @@ source_set("internal") {
+       "//chrome/browser/ui/fullscreen",
+       "//chrome/browser/ui/helium:helium_layout_state_controller",
+       "//chrome/browser/ui/helium:workspace_service",
++      "//chrome/browser/ui/helium:workspace_hibernation_controller",
+       "//chrome/browser/ui/lens",
+       "//chrome/browser/ui/performance_controls",
+       "//chrome/browser/ui/send_tab_to_self",

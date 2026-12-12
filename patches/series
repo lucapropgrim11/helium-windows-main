@@ -1,0 +1,12 @@
+upstream-fixes/backport-clang-fpm-helper-linkage.patch
+
+helium/windows/updater/winsparkle-drop-3rdparty-deps.patch
+helium/windows/updater/winsparkle-api-extensions.patch
+helium/windows/updater/winsparkle-headless-ui.patch
+helium/windows/updater/winsparkle-no-autolink.patch
+
+custom/01-workspace-model.patch
+custom/02-workspace-isolation.patch
+custom/03-workspace-hibernation.patch
+custom/04-dia-ui-sidebar.patch
+custom/05-dia-command-palette.patch

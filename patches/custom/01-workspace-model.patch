@@ -1,0 +1,1253 @@
+--- a/chrome/common/pref_names.h
++++ b/chrome/common/pref_names.h
+@@ -528,7 +528,15 @@ inline constexpr char kHeliumZenModeSidebarPinned[] =
+ // A boolean pref set to true if the top toolbar is pinned in zen mode.
+ inline constexpr char kHeliumZenModeTopChromePinned[] =
+     "helium.browser.zen_mode_top_chrome_pinned";
++
++// A list pref storing configured workspaces (id, name, icon, color,
++// pinned_app_urls).
++inline constexpr char kHeliumWorkspaces[] = "helium.browser.workspaces";
++
++// A string pref storing the active workspace id.
++inline constexpr char kHeliumActiveWorkspaceId[] =
++    "helium.browser.active_workspace_id";
+ 
+ // A boolean pref set to true if the address bar should be centered.
+ // When false, the address bar uses the full available width.
+ inline constexpr char kHeliumCenteredLocationBar[] =
+--- a/chrome/browser/ui/tabs/tab_strip_prefs.cc
++++ b/chrome/browser/ui/tabs/tab_strip_prefs.cc
+@@ -41,6 +41,8 @@ void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry) {
+   registry->RegisterBooleanPref(prefs::kHeliumZenMode, false);
+   registry->RegisterBooleanPref(prefs::kHeliumZenModeSidebarPinned, false);
+   registry->RegisterBooleanPref(prefs::kHeliumZenModeTopChromePinned, false);
++  registry->RegisterListPref(prefs::kHeliumWorkspaces);
++  registry->RegisterStringPref(prefs::kHeliumActiveWorkspaceId, "default");
+ }
+ 
+ void MigrateHoverCardMemoryPref(PrefService* local_prefs) {
+--- a/chrome/browser/ui/helium/BUILD.gn
++++ b/chrome/browser/ui/helium/BUILD.gn
+@@ -19,3 +19,30 @@ source_set("helium_layout_state_controller") {
+     "//chrome/common:constants",
+   ]
+ }
++
++source_set("workspace_service") {
++  sources = [
++    "workspace_service.cc",
++    "workspace_service.h",
++  ]
++  public_deps = [
++    "//base",
++    "//components/prefs",
++    "//content/public/browser",
++    "//third_party/skia",
++    "//ui/base/unowned_user_data",
++    "//url",
++  ]
++  deps = [
++    "//chrome/browser/profiles:profile",
++    "//chrome/browser/search_engines",
++    "//chrome/browser/sessions",
++    "//chrome/browser/ui:browser_commands",
++    "//chrome/browser/ui/browser_window",
++    "//chrome/browser/ui/tabs:tab_strip",
++    "//chrome/common:constants",
++    "//components/search_engines",
++    "//components/sessions",
++    "//components/url_formatter",
++  ]
++}
+--- /dev/null
++++ b/chrome/browser/ui/helium/workspace_service.h
+@@ -0,0 +1,167 @@
++// Copyright 2026 The Helium Authors
++// You can use, redistribute, and/or modify this source code under
++// the terms of the GPL-3.0 license that can be found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_UI_HELIUM_WORKSPACE_SERVICE_H_
++#define CHROME_BROWSER_UI_HELIUM_WORKSPACE_SERVICE_H_
++
++#include <cstddef>
++#include <string>
++#include <vector>
++
++#include "base/containers/flat_map.h"
++#include "base/memory/raw_ptr.h"
++#include "base/observer_list.h"
++#include "base/observer_list_types.h"
++#include "chrome/browser/ui/tabs/tab_strip_model_observer.h"
++#include "third_party/skia/include/core/SkColor.h"
++#include "ui/base/unowned_user_data/scoped_unowned_user_data.h"
++#include "url/gurl.h"
++
++class BrowserWindowInterface;
++class PrefService;
++
++namespace content {
++class WebContents;
++}  // namespace content
++
++namespace tabs {
++class TabInterface;
++}  // namespace tabs
++
++using WorkspaceId = std::string;
++
++inline constexpr char kDefaultWorkspaceId[] = "default";
++
++struct WorkspaceFolder {
++  WorkspaceFolder();
++  WorkspaceFolder(const WorkspaceFolder&);
++  WorkspaceFolder& operator=(const WorkspaceFolder&);
++  WorkspaceFolder(WorkspaceFolder&&);
++  WorkspaceFolder& operator=(WorkspaceFolder&&);
++  ~WorkspaceFolder();
++
++  std::string id;
++  std::string name;
++  bool is_expanded = true;
++  std::vector<GURL> tab_urls;
++};
++
++struct WorkspaceConfig {
++  WorkspaceConfig();
++  WorkspaceConfig(const WorkspaceConfig&);
++  WorkspaceConfig& operator=(const WorkspaceConfig&);
++  WorkspaceConfig(WorkspaceConfig&&);
++  WorkspaceConfig& operator=(WorkspaceConfig&&);
++  ~WorkspaceConfig();
++
++  WorkspaceId id;
++  std::string name;
++  std::string icon;
++  SkColor color = SK_ColorTRANSPARENT;
++  std::vector<GURL> pinned_app_urls;
++  std::vector<WorkspaceFolder> folders;
++};
++
++// Manages browser workspaces, per-workspace pinned web apps, and active
++// workspace state for a BrowserWindowInterface, backed by PrefService.
++class WorkspaceService : public TabStripModelObserver {
++ public:
++  class Observer : public base::CheckedObserver {
++   public:
++    virtual void OnActiveWorkspaceChanged(
++        const WorkspaceId& old_workspace_id,
++        const WorkspaceId& new_workspace_id) {}
++    virtual void OnWorkspacesChanged() {}
++    virtual void OnTabWorkspaceChanged(tabs::TabInterface* tab,
++                                       const WorkspaceId& old_workspace_id,
++                                       const WorkspaceId& new_workspace_id) {}
++  };
++
++  DECLARE_USER_DATA(WorkspaceService);
++
++  WorkspaceService(BrowserWindowInterface* browser_window,
++                   PrefService* pref_service);
++  WorkspaceService(const WorkspaceService&) = delete;
++  WorkspaceService& operator=(const WorkspaceService&) = delete;
++  ~WorkspaceService() override;
++
++  static WorkspaceService* From(BrowserWindowInterface* browser_window);
++
++  void AddObserver(Observer* observer);
++  void RemoveObserver(Observer* observer);
++
++  const std::vector<WorkspaceConfig>& GetWorkspaces() const;
++  const WorkspaceConfig* GetWorkspaceById(const WorkspaceId& id) const;
++  const WorkspaceId& GetActiveWorkspaceId() const;
++
++  void SwitchWorkspace(const WorkspaceId& workspace_id);
++  void SwitchWorkspaceByIndex(size_t index);
++
++  WorkspaceId CreateWorkspace(const std::string& name,
++                              const std::string& icon,
++                              SkColor color);
++  void UpdateWorkspace(const WorkspaceConfig& config);
++  void DeleteWorkspace(const WorkspaceId& workspace_id);
++
++  void AddPinnedAppUrl(const WorkspaceId& workspace_id, const GURL& url);
++  void RemovePinnedAppUrl(const WorkspaceId& workspace_id, const GURL& url);
++  content::WebContents* LaunchOrFocusPinnedApp(const GURL& url);
++
++  std::string CreateFolder(const WorkspaceId& workspace_id,
++                           const std::string& name);
++  void RenameFolder(const WorkspaceId& workspace_id,
++                    const std::string& folder_id,
++                    const std::string& name);
++  void DeleteFolder(const WorkspaceId& workspace_id,
++                    const std::string& folder_id);
++  void ToggleFolderExpanded(const WorkspaceId& workspace_id,
++                            const std::string& folder_id);
++
++  void RemoveUrlFromFolder(const WorkspaceId& workspace_id,
++                           const std::string& folder_id,
++                           const GURL& url);
++  void PinTabToFolder(tabs::TabInterface* tab, const std::string& folder_id);
++  void UnpinTabFromFolder(tabs::TabInterface* tab);
++  bool IsTabPinnedInFolder(const tabs::TabInterface* tab) const;
++  std::string GetFolderIdForTab(const tabs::TabInterface* tab) const;
++
++  content::WebContents* OpenOrFocusUrlInActiveWorkspace(const GURL& url);
++  content::WebContents* OpenFolderUrlInActiveWorkspace(
++      const GURL& url,
++      const std::string& folder_id);
++  content::WebContents* OpenSearchOrUrlInActiveWorkspace(
++      const std::u16string& input);
++  void ClearUnpinnedTabsInActiveWorkspace();
++  bool CanRestoreLastClosedTab() const;
++  void RestoreLastClosedTab();
++
++  WorkspaceId GetWorkspaceIdForTab(const tabs::TabInterface* tab) const;
++  void SetWorkspaceIdForTab(tabs::TabInterface* tab,
++                            const WorkspaceId& workspace_id);
++  bool IsTabInActiveWorkspace(const tabs::TabInterface* tab) const;
++  std::vector<tabs::TabInterface*> GetTabsInWorkspace(
++      const WorkspaceId& workspace_id) const;
++
++  // TabStripModelObserver:
++  void OnTabStripModelChanged(
++      TabStripModel* tab_strip_model,
++      const TabStripModelChange& change,
++      const TabStripSelectionChange& selection) override;
++
++ private:
++  void LoadFromPrefs();
++  void SaveToPrefs();
++  void EnsureDefaultWorkspace();
++  void ActivateOrCreateTabForWorkspace(const WorkspaceId& workspace_id);
++
++  const raw_ptr<BrowserWindowInterface> browser_window_;
++  const raw_ptr<PrefService> pref_service_;
++  std::vector<WorkspaceConfig> workspaces_;
++  WorkspaceId active_workspace_id_;
++  base::flat_map<WorkspaceId, tabs::TabHandle> last_active_tab_per_workspace_;
++  base::ObserverList<Observer> observers_;
++  ui::ScopedUnownedUserData<WorkspaceService> scoped_unowned_user_data_;
++};
++
++#endif  // CHROME_BROWSER_UI_HELIUM_WORKSPACE_SERVICE_H_
+--- /dev/null
++++ b/chrome/browser/ui/helium/workspace_service.cc
+@@ -0,0 +1,791 @@
++// Copyright 2026 The Helium Authors
++// You can use, redistribute, and/or modify this source code under
++// the terms of the GPL-3.0 license that can be found in the LICENSE file.
++
++#include "chrome/browser/ui/helium/workspace_service.h"
++
++#include <algorithm>
++#include <utility>
++
++#include "base/strings/utf_string_conversions.h"
++#include "base/uuid.h"
++#include "base/values.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/search_engines/template_url_service_factory.h"
++#include "chrome/browser/sessions/tab_restore_service_factory.h"
++#include "chrome/browser/ui/browser_commands.h"
++#include "chrome/browser/ui/browser_navigator.h"
++#include "chrome/browser/ui/browser_navigator_params.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "chrome/browser/ui/tabs/tab_close_types.h"
++#include "chrome/browser/ui/tabs/tab_strip_model.h"
++#include "chrome/common/pref_names.h"
++#include "components/prefs/pref_service.h"
++#include "components/search_engines/template_url.h"
++#include "components/search_engines/template_url_service.h"
++#include "components/sessions/core/tab_restore_service.h"
++#include "components/tabs/public/tab_interface.h"
++#include "components/url_formatter/url_fixer.h"
++#include "content/public/browser/web_contents.h"
++#include "ui/base/page_transition_types.h"
++#include "ui/base/window_open_disposition.h"
++
++DEFINE_USER_DATA(WorkspaceService);
++
++WorkspaceFolder::WorkspaceFolder() = default;
++WorkspaceFolder::WorkspaceFolder(const WorkspaceFolder&) = default;
++WorkspaceFolder& WorkspaceFolder::operator=(const WorkspaceFolder&) = default;
++WorkspaceFolder::WorkspaceFolder(WorkspaceFolder&&) = default;
++WorkspaceFolder& WorkspaceFolder::operator=(WorkspaceFolder&&) = default;
++WorkspaceFolder::~WorkspaceFolder() = default;
++
++WorkspaceConfig::WorkspaceConfig() = default;
++WorkspaceConfig::WorkspaceConfig(const WorkspaceConfig&) = default;
++WorkspaceConfig& WorkspaceConfig::operator=(const WorkspaceConfig&) = default;
++WorkspaceConfig::WorkspaceConfig(WorkspaceConfig&&) = default;
++WorkspaceConfig& WorkspaceConfig::operator=(WorkspaceConfig&&) = default;
++WorkspaceConfig::~WorkspaceConfig() = default;
++
++WorkspaceService::WorkspaceService(BrowserWindowInterface* browser_window,
++                                   PrefService* pref_service)
++    : browser_window_(browser_window),
++      pref_service_(pref_service),
++      active_workspace_id_(kDefaultWorkspaceId),
++      scoped_unowned_user_data_(browser_window->GetUnownedUserDataHost(),
++                                *this) {
++  LoadFromPrefs();
++  EnsureDefaultWorkspace();
++
++  if (TabStripModel* tab_strip_model = browser_window_->GetTabStripModel()) {
++    tab_strip_model->SetActiveWorkspaceId(active_workspace_id_);
++    tab_strip_model->AddObserver(this);
++    for (int i = 0; i < tab_strip_model->count(); ++i) {
++      if (tab_strip_model->GetTabWorkspaceId(i).empty()) {
++        tab_strip_model->SetTabWorkspaceId(i, active_workspace_id_);
++      }
++    }
++  }
++}
++
++WorkspaceService::~WorkspaceService() {
++  if (TabStripModel* tab_strip_model = browser_window_->GetTabStripModel()) {
++    tab_strip_model->RemoveObserver(this);
++  }
++}
++
++// static
++WorkspaceService* WorkspaceService::From(
++    BrowserWindowInterface* browser_window) {
++  return browser_window ? Get(browser_window->GetUnownedUserDataHost())
++                        : nullptr;
++}
++
++void WorkspaceService::AddObserver(Observer* observer) {
++  observers_.AddObserver(observer);
++}
++
++void WorkspaceService::RemoveObserver(Observer* observer) {
++  observers_.RemoveObserver(observer);
++}
++
++const std::vector<WorkspaceConfig>& WorkspaceService::GetWorkspaces() const {
++  return workspaces_;
++}
++
++const WorkspaceConfig* WorkspaceService::GetWorkspaceById(
++    const WorkspaceId& id) const {
++  for (const auto& workspace : workspaces_) {
++    if (workspace.id == id) {
++      return &workspace;
++    }
++  }
++  return nullptr;
++}
++
++const WorkspaceId& WorkspaceService::GetActiveWorkspaceId() const {
++  return active_workspace_id_;
++}
++
++void WorkspaceService::SwitchWorkspace(const WorkspaceId& workspace_id) {
++  if (workspace_id == active_workspace_id_ || !GetWorkspaceById(workspace_id)) {
++    return;
++  }
++
++  const WorkspaceId old_workspace_id = active_workspace_id_;
++
++  if (TabStripModel* tab_strip_model = browser_window_->GetTabStripModel()) {
++    if (tabs::TabInterface* active_tab = tab_strip_model->GetActiveTab()) {
++      last_active_tab_per_workspace_[old_workspace_id] =
++          active_tab->GetHandle();
++    }
++    active_workspace_id_ = workspace_id;
++    tab_strip_model->SetActiveWorkspaceId(active_workspace_id_);
++  } else {
++    active_workspace_id_ = workspace_id;
++  }
++
++  pref_service_->SetString(prefs::kHeliumActiveWorkspaceId,
++                           active_workspace_id_);
++
++  ActivateOrCreateTabForWorkspace(active_workspace_id_);
++
++  for (Observer& observer : observers_) {
++    observer.OnActiveWorkspaceChanged(old_workspace_id, active_workspace_id_);
++  }
++}
++
++void WorkspaceService::SwitchWorkspaceByIndex(size_t index) {
++  if (index < workspaces_.size()) {
++    SwitchWorkspace(workspaces_[index].id);
++  }
++}
++
++WorkspaceId WorkspaceService::CreateWorkspace(const std::string& name,
++                                              const std::string& icon,
++                                              SkColor color) {
++  WorkspaceConfig config;
++  config.id = base::Uuid::GenerateRandomV4().AsLowercaseString();
++  config.name = name;
++  config.icon = icon;
++  config.color = color;
++  workspaces_.push_back(std::move(config));
++  SaveToPrefs();
++
++  for (Observer& observer : observers_) {
++    observer.OnWorkspacesChanged();
++  }
++  return workspaces_.back().id;
++}
++
++void WorkspaceService::UpdateWorkspace(const WorkspaceConfig& config) {
++  for (auto& workspace : workspaces_) {
++    if (workspace.id == config.id) {
++      workspace = config;
++      SaveToPrefs();
++      for (Observer& observer : observers_) {
++        observer.OnWorkspacesChanged();
++      }
++      return;
++    }
++  }
++}
++
++void WorkspaceService::DeleteWorkspace(const WorkspaceId& workspace_id) {
++  if (workspace_id == kDefaultWorkspaceId || workspaces_.size() <= 1) {
++    return;
++  }
++
++  if (active_workspace_id_ == workspace_id) {
++    SwitchWorkspace(kDefaultWorkspaceId);
++  }
++
++  if (TabStripModel* tab_strip_model = browser_window_->GetTabStripModel()) {
++    for (int i = 0; i < tab_strip_model->count(); ++i) {
++      if (tab_strip_model->GetTabWorkspaceId(i) == workspace_id) {
++        tab_strip_model->SetTabWorkspaceId(i, kDefaultWorkspaceId);
++      }
++    }
++  }
++
++  std::erase_if(workspaces_, [&workspace_id](const WorkspaceConfig& w) {
++    return w.id == workspace_id;
++  });
++  SaveToPrefs();
++
++  for (Observer& observer : observers_) {
++    observer.OnWorkspacesChanged();
++  }
++}
++
++void WorkspaceService::AddPinnedAppUrl(const WorkspaceId& workspace_id,
++                                       const GURL& url) {
++  if (!url.is_valid()) {
++    return;
++  }
++  for (auto& workspace : workspaces_) {
++    if (workspace.id == workspace_id) {
++      if (!std::ranges::contains(workspace.pinned_app_urls, url)) {
++        workspace.pinned_app_urls.push_back(url);
++        SaveToPrefs();
++        for (Observer& observer : observers_) {
++          observer.OnWorkspacesChanged();
++        }
++      }
++      return;
++    }
++  }
++}
++
++void WorkspaceService::RemovePinnedAppUrl(const WorkspaceId& workspace_id,
++                                          const GURL& url) {
++  for (auto& workspace : workspaces_) {
++    if (workspace.id == workspace_id) {
++      if (std::erase(workspace.pinned_app_urls, url) > 0) {
++        SaveToPrefs();
++        for (Observer& observer : observers_) {
++          observer.OnWorkspacesChanged();
++        }
++      }
++      return;
++    }
++  }
++}
++
++content::WebContents* WorkspaceService::LaunchOrFocusPinnedApp(
++    const GURL& url) {
++  if (!url.is_valid()) {
++    return nullptr;
++  }
++
++  TabStripModel* tab_strip_model = browser_window_->GetTabStripModel();
++  if (tab_strip_model) {
++    for (int i = 0; i < tab_strip_model->count(); ++i) {
++      if (tab_strip_model->GetTabWorkspaceId(i) == active_workspace_id_) {
++        content::WebContents* wc = tab_strip_model->GetWebContentsAt(i);
++        if (wc && wc->GetLastCommittedURL().GetWithEmptyPath() ==
++                      url.GetWithEmptyPath()) {
++          tab_strip_model->ActivateTabAt(i);
++          return wc;
++        }
++      }
++    }
++  }
++
++  NavigateParams params(browser_window_, url, ui::PAGE_TRANSITION_AUTO_BOOKMARK);
++  params.disposition = WindowOpenDisposition::NEW_FOREGROUND_TAB;
++  Navigate(&params);
++  return params.navigated_or_inserted_contents;
++}
++
++std::string WorkspaceService::CreateFolder(const WorkspaceId& workspace_id,
++                                           const std::string& name) {
++  for (auto& workspace : workspaces_) {
++    if (workspace.id == workspace_id) {
++      WorkspaceFolder folder;
++      folder.id = base::Uuid::GenerateRandomV4().AsLowercaseString();
++      folder.name = name.empty() ? "Folder" : name;
++      folder.is_expanded = true;
++      std::string folder_id = folder.id;
++      workspace.folders.push_back(std::move(folder));
++      SaveToPrefs();
++      for (Observer& observer : observers_) {
++        observer.OnWorkspacesChanged();
++      }
++      return folder_id;
++    }
++  }
++  return std::string();
++}
++
++void WorkspaceService::RenameFolder(const WorkspaceId& workspace_id,
++                                    const std::string& folder_id,
++                                    const std::string& name) {
++  for (auto& workspace : workspaces_) {
++    if (workspace.id == workspace_id) {
++      for (auto& folder : workspace.folders) {
++        if (folder.id == folder_id) {
++          folder.name = name;
++          SaveToPrefs();
++          for (Observer& observer : observers_) {
++            observer.OnWorkspacesChanged();
++          }
++          return;
++        }
++      }
++    }
++  }
++}
++
++void WorkspaceService::DeleteFolder(const WorkspaceId& workspace_id,
++                                    const std::string& folder_id) {
++  if (TabStripModel* tab_strip_model = browser_window_->GetTabStripModel()) {
++    for (int i = 0; i < tab_strip_model->count(); ++i) {
++      if (tab_strip_model->GetTabFolderId(i) == folder_id) {
++        tab_strip_model->SetTabFolderId(i, std::string());
++      }
++    }
++  }
++  for (auto& workspace : workspaces_) {
++    if (workspace.id == workspace_id) {
++      if (std::erase_if(workspace.folders,
++                        [&folder_id](const WorkspaceFolder& f) {
++                          return f.id == folder_id;
++                        }) > 0) {
++        SaveToPrefs();
++        for (Observer& observer : observers_) {
++          observer.OnWorkspacesChanged();
++        }
++      }
++      return;
++    }
++  }
++}
++
++void WorkspaceService::ToggleFolderExpanded(const WorkspaceId& workspace_id,
++                                            const std::string& folder_id) {
++  for (auto& workspace : workspaces_) {
++    if (workspace.id == workspace_id) {
++      for (auto& folder : workspace.folders) {
++        if (folder.id == folder_id) {
++          folder.is_expanded = !folder.is_expanded;
++          SaveToPrefs();
++          for (Observer& observer : observers_) {
++            observer.OnWorkspacesChanged();
++          }
++          return;
++        }
++      }
++    }
++  }
++}
++
++void WorkspaceService::RemoveUrlFromFolder(const WorkspaceId& workspace_id,
++                                           const std::string& folder_id,
++                                           const GURL& url) {
++  if (TabStripModel* tab_strip_model = browser_window_->GetTabStripModel()) {
++    for (int i = 0; i < tab_strip_model->count(); ++i) {
++      if (tab_strip_model->GetTabFolderId(i) == folder_id) {
++        content::WebContents* wc = tab_strip_model->GetWebContentsAt(i);
++        if (wc && wc->GetVisibleURL().EqualsIgnoringRef(url)) {
++          tab_strip_model->SetTabFolderId(i, std::string());
++        }
++      }
++    }
++  }
++  for (auto& workspace : workspaces_) {
++    if (workspace.id == workspace_id) {
++      for (auto& folder : workspace.folders) {
++        if (folder.id == folder_id) {
++          if (std::erase_if(folder.tab_urls, [&url](const GURL& u) {
++                return u.EqualsIgnoringRef(url);
++              }) > 0) {
++            SaveToPrefs();
++            for (Observer& observer : observers_) {
++              observer.OnWorkspacesChanged();
++            }
++          }
++          return;
++        }
++      }
++    }
++  }
++}
++
++void WorkspaceService::PinTabToFolder(tabs::TabInterface* tab,
++                                      const std::string& folder_id) {
++  TabStripModel* tab_strip_model = browser_window_->GetTabStripModel();
++  if (!tab || !tab_strip_model || folder_id.empty()) {
++    return;
++  }
++  int index = tab_strip_model->GetIndexOfTab(tab);
++  if (index == TabStripModel::kNoTab) {
++    return;
++  }
++  tab_strip_model->SetTabFolderId(index, folder_id);
++  if (content::WebContents* wc = tab->GetContents()) {
++    const GURL& url = wc->GetLastCommittedURL();
++    if (url.is_valid()) {
++      const WorkspaceId ws_id = GetWorkspaceIdForTab(tab);
++      for (auto& workspace : workspaces_) {
++        if (workspace.id == ws_id) {
++          for (auto& folder : workspace.folders) {
++            if (folder.id == folder_id &&
++                !std::ranges::contains(folder.tab_urls, url)) {
++              folder.tab_urls.push_back(url);
++              SaveToPrefs();
++              break;
++            }
++          }
++          break;
++        }
++      }
++    }
++  }
++  for (Observer& observer : observers_) {
++    observer.OnWorkspacesChanged();
++  }
++}
++
++void WorkspaceService::UnpinTabFromFolder(tabs::TabInterface* tab) {
++  TabStripModel* tab_strip_model = browser_window_->GetTabStripModel();
++  if (!tab || !tab_strip_model) {
++    return;
++  }
++  int index = tab_strip_model->GetIndexOfTab(tab);
++  if (index == TabStripModel::kNoTab) {
++    return;
++  }
++  const std::string folder_id = tab_strip_model->GetTabFolderId(index);
++  tab_strip_model->SetTabFolderId(index, std::string());
++  if (!folder_id.empty() && tab->GetContents()) {
++    const GURL& url = tab->GetContents()->GetLastCommittedURL();
++    const WorkspaceId ws_id = GetWorkspaceIdForTab(tab);
++    for (auto& workspace : workspaces_) {
++      if (workspace.id == ws_id) {
++        for (auto& folder : workspace.folders) {
++          if (folder.id == folder_id) {
++            std::erase(folder.tab_urls, url);
++            SaveToPrefs();
++            break;
++          }
++        }
++        break;
++      }
++    }
++  }
++  for (Observer& observer : observers_) {
++    observer.OnWorkspacesChanged();
++  }
++}
++
++bool WorkspaceService::IsTabPinnedInFolder(
++    const tabs::TabInterface* tab) const {
++  return !GetFolderIdForTab(tab).empty();
++}
++
++std::string WorkspaceService::GetFolderIdForTab(
++    const tabs::TabInterface* tab) const {
++  TabStripModel* tab_strip_model = browser_window_->GetTabStripModel();
++  if (!tab || !tab_strip_model) {
++    return std::string();
++  }
++  int index = tab_strip_model->GetIndexOfTab(tab);
++  if (index == TabStripModel::kNoTab) {
++    return std::string();
++  }
++  return tab_strip_model->GetTabFolderId(index);
++}
++
++content::WebContents* WorkspaceService::OpenOrFocusUrlInActiveWorkspace(
++    const GURL& url) {
++  if (!url.is_valid()) {
++    return nullptr;
++  }
++  TabStripModel* tab_strip_model = browser_window_->GetTabStripModel();
++  if (tab_strip_model) {
++    for (int i = 0; i < tab_strip_model->count(); ++i) {
++      if (tab_strip_model->GetTabWorkspaceId(i) == active_workspace_id_) {
++        content::WebContents* wc = tab_strip_model->GetWebContentsAt(i);
++        if (wc && wc->GetLastCommittedURL() == url) {
++          tab_strip_model->ActivateTabAt(i);
++          return wc;
++        }
++      }
++    }
++  }
++  NavigateParams params(browser_window_, url, ui::PAGE_TRANSITION_TYPED);
++  params.disposition = WindowOpenDisposition::NEW_FOREGROUND_TAB;
++  Navigate(&params);
++  return params.navigated_or_inserted_contents;
++}
++
++content::WebContents* WorkspaceService::OpenFolderUrlInActiveWorkspace(
++    const GURL& url,
++    const std::string& folder_id) {
++  content::WebContents* wc = OpenOrFocusUrlInActiveWorkspace(url);
++  if (wc && !folder_id.empty()) {
++    if (TabStripModel* tab_strip_model = browser_window_->GetTabStripModel()) {
++      const int index = tab_strip_model->GetIndexOfWebContents(wc);
++      if (index != TabStripModel::kNoTab) {
++        tab_strip_model->SetTabFolderId(index, folder_id);
++      }
++    }
++  }
++  return wc;
++}
++
++content::WebContents* WorkspaceService::OpenSearchOrUrlInActiveWorkspace(
++    const std::u16string& input) {
++  if (input.empty()) {
++    return nullptr;
++  }
++  GURL target_url =
++      url_formatter::FixupURL(base::UTF16ToUTF8(input), std::string());
++  const bool looks_like_url =
++      target_url.is_valid() &&
++      (input.find(u"://") != std::u16string::npos ||
++       (input.find(u'.') != std::u16string::npos &&
++        input.find(u' ') == std::u16string::npos));
++  if (!looks_like_url) {
++    if (Profile* profile = browser_window_->GetProfile()) {
++      if (TemplateURLService* template_url_service =
++              TemplateURLServiceFactory::GetForProfile(profile)) {
++        if (const TemplateURL* default_provider =
++                template_url_service->GetDefaultSearchProvider()) {
++          target_url = default_provider->GenerateSearchURL(
++              template_url_service->search_terms_data(), input);
++        }
++      }
++    }
++  }
++  if (!target_url.is_valid()) {
++    return nullptr;
++  }
++  NavigateParams params(browser_window_, target_url, ui::PAGE_TRANSITION_TYPED);
++  params.disposition = WindowOpenDisposition::NEW_FOREGROUND_TAB;
++  Navigate(&params);
++  return params.navigated_or_inserted_contents;
++}
++
++void WorkspaceService::ClearUnpinnedTabsInActiveWorkspace() {
++  TabStripModel* tab_strip_model = browser_window_->GetTabStripModel();
++  if (!tab_strip_model) {
++    return;
++  }
++  std::vector<int> indices =
++      tab_strip_model->GetTabIndicesInWorkspace(active_workspace_id_);
++  for (auto it = indices.rbegin(); it != indices.rend(); ++it) {
++    tabs::TabInterface* tab = tab_strip_model->GetTabAtIndex(*it);
++    if (tab && !tab->IsPinned() && !IsTabPinnedInFolder(tab)) {
++      tab_strip_model->CloseWebContentsAt(
++          *it, TabCloseTypes::CLOSE_USER_GESTURE |
++                   TabCloseTypes::CLOSE_CREATE_HISTORICAL_TAB);
++    }
++  }
++}
++
++bool WorkspaceService::CanRestoreLastClosedTab() const {
++  Profile* profile = browser_window_->GetProfile();
++  if (!profile) {
++    return false;
++  }
++  sessions::TabRestoreService* service =
++      TabRestoreServiceFactory::GetForProfile(profile);
++  return service && !service->entries().empty();
++}
++
++void WorkspaceService::RestoreLastClosedTab() {
++  if (CanRestoreLastClosedTab()) {
++    chrome::RestoreTab(browser_window_);
++  }
++}
++
++WorkspaceId WorkspaceService::GetWorkspaceIdForTab(
++    const tabs::TabInterface* tab) const {
++  if (!tab) {
++    return active_workspace_id_;
++  }
++  TabStripModel* tab_strip_model = browser_window_->GetTabStripModel();
++  if (!tab_strip_model) {
++    return active_workspace_id_;
++  }
++  int index = tab_strip_model->GetIndexOfTab(tab);
++  if (index == TabStripModel::kNoTab) {
++    return active_workspace_id_;
++  }
++  WorkspaceId id = tab_strip_model->GetTabWorkspaceId(index);
++  return id.empty() ? active_workspace_id_ : id;
++}
++
++void WorkspaceService::SetWorkspaceIdForTab(tabs::TabInterface* tab,
++                                            const WorkspaceId& workspace_id) {
++  TabStripModel* tab_strip_model = browser_window_->GetTabStripModel();
++  if (!tab || !tab_strip_model) {
++    return;
++  }
++  int index = tab_strip_model->GetIndexOfTab(tab);
++  if (index == TabStripModel::kNoTab) {
++    return;
++  }
++  const WorkspaceId old_id = GetWorkspaceIdForTab(tab);
++  if (old_id == workspace_id) {
++    return;
++  }
++  tab_strip_model->SetTabWorkspaceId(index, workspace_id);
++  for (Observer& observer : observers_) {
++    observer.OnTabWorkspaceChanged(tab, old_id, workspace_id);
++  }
++}
++
++bool WorkspaceService::IsTabInActiveWorkspace(
++    const tabs::TabInterface* tab) const {
++  return GetWorkspaceIdForTab(tab) == active_workspace_id_;
++}
++
++std::vector<tabs::TabInterface*> WorkspaceService::GetTabsInWorkspace(
++    const WorkspaceId& workspace_id) const {
++  std::vector<tabs::TabInterface*> result;
++  TabStripModel* tab_strip_model = browser_window_->GetTabStripModel();
++  if (!tab_strip_model) {
++    return result;
++  }
++  for (int index : tab_strip_model->GetTabIndicesInWorkspace(workspace_id)) {
++    if (tabs::TabInterface* tab = tab_strip_model->GetTabAtIndex(index)) {
++      result.push_back(tab);
++    }
++  }
++  return result;
++}
++
++void WorkspaceService::OnTabStripModelChanged(
++    TabStripModel* tab_strip_model,
++    const TabStripModelChange& change,
++    const TabStripSelectionChange& selection) {
++  if (change.type() == TabStripModelChange::kInserted) {
++    for (const auto& contents : change.GetInsert()->contents) {
++      if (tab_strip_model->GetTabWorkspaceId(contents.index).empty()) {
++        tab_strip_model->SetTabWorkspaceId(contents.index,
++                                           active_workspace_id_);
++      }
++    }
++  } else if (change.type() == TabStripModelChange::kRemoved) {
++    for (const auto& contents : change.GetRemove()->contents) {
++      if (contents.tab) {
++        tab_strip_model->ClearTabWorkspaceId(contents.tab->GetHandle());
++      }
++    }
++  }
++}
++
++void WorkspaceService::LoadFromPrefs() {
++  workspaces_.clear();
++  const base::ListValue& list = pref_service_->GetList(prefs::kHeliumWorkspaces);
++  for (const base::Value& item : list) {
++    if (!item.is_dict()) {
++      continue;
++    }
++    const base::DictValue& dict = item.GetDict();
++    const std::string* id = dict.FindString("id");
++    if (!id || id->empty()) {
++      continue;
++    }
++    WorkspaceConfig config;
++    config.id = *id;
++    if (const std::string* name = dict.FindString("name")) {
++      config.name = *name;
++    }
++    if (const std::string* icon = dict.FindString("icon")) {
++      config.icon = *icon;
++    }
++    if (std::optional<int> color = dict.FindInt("color")) {
++      config.color = static_cast<SkColor>(*color);
++    }
++    if (const base::ListValue* urls = dict.FindList("pinned_app_urls")) {
++      for (const base::Value& url_val : *urls) {
++        if (url_val.is_string()) {
++          GURL url(url_val.GetString());
++          if (url.is_valid()) {
++            config.pinned_app_urls.push_back(std::move(url));
++          }
++        }
++      }
++    }
++    if (const base::ListValue* folders = dict.FindList("folders")) {
++      for (const base::Value& folder_val : *folders) {
++        if (!folder_val.is_dict()) {
++          continue;
++        }
++        const base::DictValue& fdict = folder_val.GetDict();
++        const std::string* fid = fdict.FindString("id");
++        if (!fid || fid->empty()) {
++          continue;
++        }
++        WorkspaceFolder folder;
++        folder.id = *fid;
++        if (const std::string* fname = fdict.FindString("name")) {
++          folder.name = *fname;
++        }
++        folder.is_expanded = fdict.FindBool("is_expanded").value_or(true);
++        if (const base::ListValue* furls = fdict.FindList("tab_urls")) {
++          for (const base::Value& url_val : *furls) {
++            if (url_val.is_string()) {
++              GURL url(url_val.GetString());
++              if (url.is_valid()) {
++                folder.tab_urls.push_back(std::move(url));
++              }
++            }
++          }
++        }
++        config.folders.push_back(std::move(folder));
++      }
++    }
++    workspaces_.push_back(std::move(config));
++  }
++
++  const std::string& saved_active =
++      pref_service_->GetString(prefs::kHeliumActiveWorkspaceId);
++  if (!saved_active.empty()) {
++    active_workspace_id_ = saved_active;
++  }
++}
++
++void WorkspaceService::SaveToPrefs() {
++  base::ListValue list;
++  for (const auto& workspace : workspaces_) {
++    base::DictValue dict;
++    dict.Set("id", workspace.id);
++    dict.Set("name", workspace.name);
++    dict.Set("icon", workspace.icon);
++    dict.Set("color", static_cast<int>(workspace.color));
++    base::ListValue urls;
++    for (const GURL& url : workspace.pinned_app_urls) {
++      urls.Append(url.spec());
++    }
++    dict.Set("pinned_app_urls", std::move(urls));
++    base::ListValue folders;
++    for (const auto& folder : workspace.folders) {
++      base::DictValue fdict;
++      fdict.Set("id", folder.id);
++      fdict.Set("name", folder.name);
++      fdict.Set("is_expanded", folder.is_expanded);
++      base::ListValue furls;
++      for (const GURL& url : folder.tab_urls) {
++        furls.Append(url.spec());
++      }
++      fdict.Set("tab_urls", std::move(furls));
++      folders.Append(std::move(fdict));
++    }
++    dict.Set("folders", std::move(folders));
++    list.Append(std::move(dict));
++  }
++  pref_service_->SetList(prefs::kHeliumWorkspaces, std::move(list));
++}
++
++void WorkspaceService::EnsureDefaultWorkspace() {
++  if (!GetWorkspaceById(kDefaultWorkspaceId)) {
++    WorkspaceConfig def;
++    def.id = kDefaultWorkspaceId;
++    def.name = "Default";
++    def.icon = "D";
++    def.color = SkColorSetRGB(0x5E, 0x81, 0xAC);
++    workspaces_.insert(workspaces_.begin(), std::move(def));
++    SaveToPrefs();
++  }
++  if (!GetWorkspaceById(active_workspace_id_)) {
++    active_workspace_id_ = kDefaultWorkspaceId;
++    pref_service_->SetString(prefs::kHeliumActiveWorkspaceId,
++                             active_workspace_id_);
++  }
++}
++
++void WorkspaceService::ActivateOrCreateTabForWorkspace(
++    const WorkspaceId& workspace_id) {
++  TabStripModel* tab_strip_model = browser_window_->GetTabStripModel();
++  if (!tab_strip_model) {
++    return;
++  }
++
++  auto it = last_active_tab_per_workspace_.find(workspace_id);
++  if (it != last_active_tab_per_workspace_.end()) {
++    if (tabs::TabInterface* tab = it->second.Get()) {
++      int idx = tab_strip_model->GetIndexOfTab(tab);
++      if (idx != TabStripModel::kNoTab &&
++          tab_strip_model->GetTabWorkspaceId(idx) == workspace_id) {
++        tab_strip_model->ActivateTabAt(idx);
++        return;
++      }
++    }
++  }
++
++  std::vector<int> indices =
++      tab_strip_model->GetTabIndicesInWorkspace(workspace_id);
++  if (!indices.empty()) {
++    tab_strip_model->ActivateTabAt(indices.front());
++    return;
++  }
++
++  NavigateParams params(browser_window_, GURL("chrome://newtab/"),
++                        ui::PAGE_TRANSITION_TYPED);
++  params.disposition = WindowOpenDisposition::NEW_FOREGROUND_TAB;
++  Navigate(&params);
++}
+--- a/chrome/browser/ui/browser_window/public/browser_window_features.h
++++ b/chrome/browser/ui/browser_window/public/browser_window_features.h
+@@ -80,6 +80,7 @@ class ExtensionKeybindingRegistryViews;
+ class FindBarController;
+ class FindBarOwner;
+ class FullscreenControlHost;
++class WorkspaceService;
+ class HeliumLayoutStateController;
+ class HistoryClustersSidePanelCoordinator;
+ class HistorySidePanelCoordinator;
+@@ -466,6 +467,14 @@ class BrowserWindowFeatures {
+   std::unique_ptr<TabGroupFocusIphController> tab_group_focus_iph_controller_;
+   std::unique_ptr<VerticalTabIphController> vertical_tab_iph_controller_;
+   std::unique_ptr<HeliumLayoutStateController> helium_layout_state_controller_;
++  std::unique_ptr<WorkspaceService> workspace_service_;
++
++ public:
++  WorkspaceService* workspace_service() const {
++    return workspace_service_.get();
++  }
++
++ private:
+ 
+   std::unique_ptr<tabs::VerticalTabStripStateController>
+       vertical_tab_strip_state_controller_;
+--- a/chrome/browser/ui/browser_window/internal/browser_window_features.cc
++++ b/chrome/browser/ui/browser_window/internal/browser_window_features.cc
+@@ -82,6 +82,7 @@
+ #include "chrome/browser/ui/focus/browser_focus_controller_webui.h"
+ #include "chrome/browser/ui/fullscreen/browser_window_fullscreen_controller.h"
+ #include "chrome/browser/ui/helium/helium_layout_state_controller.h"
++#include "chrome/browser/ui/helium/workspace_service.h"
+ #include "chrome/browser/ui/immersive/immersive_mode_controller.h"
+ #include "chrome/browser/ui/lens/lens_overlay_entry_point_controller.h"
+ #include "chrome/browser/ui/omnibox/ai_mode_page_action_controller.h"
+@@ -636,6 +637,10 @@ void BrowserWindowFeatures::Init(BrowserWindowInterface* browser) {
+     helium_layout_state_controller_ =
+         GetUserDataFactory().CreateInstance<HeliumLayoutStateController>(
+             *browser, browser, profile->GetPrefs());
++
++    workspace_service_ =
++        GetUserDataFactory().CreateInstance<WorkspaceService>(
++            *browser, browser, profile->GetPrefs());
+ 
+     vertical_tab_strip_state_controller_ =
+         GetUserDataFactory()
+--- a/chrome/browser/ui/browser_window/internal/BUILD.gn
++++ b/chrome/browser/ui/browser_window/internal/BUILD.gn
+@@ -112,6 +112,7 @@ source_set("internal") {
+       "//chrome/browser/ui/focus",
+       "//chrome/browser/ui/fullscreen",
+       "//chrome/browser/ui/helium:helium_layout_state_controller",
++      "//chrome/browser/ui/helium:workspace_service",
+       "//chrome/browser/ui/lens",
+       "//chrome/browser/ui/performance_controls",
+       "//chrome/browser/ui/send_tab_to_self",
+--- a/chrome/browser/ui/tabs/tab_strip_model.h
++++ b/chrome/browser/ui/tabs/tab_strip_model.h
+@@ -1188,6 +1188,17 @@ class TabStripModel {
+   std::vector<tabs::TabHandle> GetTabsDiscardedByCommand(
+       tabs::TabHandle context_tab) const;
+ 
++  void SetActiveWorkspaceId(const std::string& workspace_id);
++  const std::string& GetActiveWorkspaceId() const;
++  void SetTabWorkspaceId(int index, const std::string& workspace_id);
++  std::string GetTabWorkspaceId(int index) const;
++  void SetTabFolderId(int index, const std::string& folder_id);
++  std::string GetTabFolderId(int index) const;
++  bool IsTabFolderPinned(tabs::TabHandle handle) const;
++  void ClearTabWorkspaceId(tabs::TabHandle handle);
++  std::vector<int> GetTabIndicesInWorkspace(const std::string& workspace_id) const;
++  bool IsTabInActiveWorkspace(int index) const;
++
+   // Returns true if the specified WebContents is a New Tab at the end of
+   // the tabstrip. We check for this because opener relationships are _not_
+   // forgotten for the New Tab page opened as a result of a New Tab gesture
+@@ -1458,5 +1466,14 @@ class TabStripModel {
+       const std::vector<int>& tab_indices,
+       int destination_index) const;
+ 
++  struct TabWorkspaceEntry {
++    tabs::TabHandle handle;
++    std::string workspace_id;
++    std::string folder_id;
++  };
++
++  std::string active_workspace_id_ = "default";
++  std::vector<TabWorkspaceEntry> tab_workspace_ids_;
++
+   // Implementation for setting the pinned state of the tab at `index`.
+   int SetTabPinnedImpl(int indices, bool pinned);
+--- a/chrome/browser/ui/tabs/tab_strip_model.cc
++++ b/chrome/browser/ui/tabs/tab_strip_model.cc
+@@ -1521,6 +1521,11 @@ void TabStripModel::CloseWebContents(con
+   CHECK(contents);
+   CHECK_NE(GetIndexOfWebContents(contents), kNoTab);
+ 
++  if ((close_types & TabCloseTypes::CLOSE_USER_GESTURE) && !closing_all_ &&
++      IsTabFolderPinned(GetTabForWebContents(contents)->GetHandle())) {
++    return;
++  }
++
+   if ((close_types & TabCloseTypes::CLOSE_USER_GESTURE) && !closing_all_ &&
+       delegate_
+           ->HandleUserClosingTabs({GetTabForWebContents(contents)->GetHandle()})
+@@ -3943,6 +3949,15 @@ void TabStripModel::ExecuteCloseTabs(
+   std::vector<tabs::TabHandle> tab_handles_to_close =
+       std::move(get_tabs_to_close).Run();
+ 
++  if ((close_types & TabCloseTypes::CLOSE_USER_GESTURE) && !closing_all_) {
++    std::erase_if(tab_handles_to_close, [this](tabs::TabHandle handle) {
++      return IsTabFolderPinned(handle);
++    });
++    if (tab_handles_to_close.empty()) {
++      return;
++    }
++  }
++
+   if ((close_types & TabCloseTypes::CLOSE_USER_GESTURE) && !closing_all_) {
+     tab_handles_to_close =
+         delegate()->HandleUserClosingTabs(std::move(tab_handles_to_close));
+@@ -4298,6 +4298,105 @@ std::vector<tabs::TabHandle> TabStripModel::GetTabsDiscardedByCommand(
+   return tabs;
+ }
+ 
++void TabStripModel::SetActiveWorkspaceId(const std::string& workspace_id) {
++  active_workspace_id_ = workspace_id;
++}
++
++const std::string& TabStripModel::GetActiveWorkspaceId() const {
++  return active_workspace_id_;
++}
++
++void TabStripModel::SetTabWorkspaceId(int index,
++                                      const std::string& workspace_id) {
++  tabs::TabInterface* tab = GetTabAtIndex(index);
++  if (!tab) {
++    return;
++  }
++  const tabs::TabHandle handle = tab->GetHandle();
++  for (auto& entry : tab_workspace_ids_) {
++    if (entry.handle == handle) {
++      entry.workspace_id = workspace_id;
++      return;
++    }
++  }
++  tab_workspace_ids_.push_back({handle, workspace_id});
++}
++
++std::string TabStripModel::GetTabWorkspaceId(int index) const {
++  tabs::TabInterface* tab = GetTabAtIndex(index);
++  if (!tab) {
++    return std::string();
++  }
++  const tabs::TabHandle handle = tab->GetHandle();
++  for (const auto& entry : tab_workspace_ids_) {
++    if (entry.handle == handle) {
++      return entry.workspace_id;
++    }
++  }
++  return std::string();
++}
++
++void TabStripModel::SetTabFolderId(int index, const std::string& folder_id) {
++  tabs::TabInterface* tab = GetTabAtIndex(index);
++  if (!tab) {
++    return;
++  }
++  const tabs::TabHandle handle = tab->GetHandle();
++  for (auto& entry : tab_workspace_ids_) {
++    if (entry.handle == handle) {
++      entry.folder_id = folder_id;
++      return;
++    }
++  }
++  tab_workspace_ids_.push_back({handle, active_workspace_id_, folder_id});
++}
++
++std::string TabStripModel::GetTabFolderId(int index) const {
++  tabs::TabInterface* tab = GetTabAtIndex(index);
++  if (!tab) {
++    return std::string();
++  }
++  const tabs::TabHandle handle = tab->GetHandle();
++  for (const auto& entry : tab_workspace_ids_) {
++    if (entry.handle == handle) {
++      return entry.folder_id;
++    }
++  }
++  return std::string();
++}
++
++bool TabStripModel::IsTabFolderPinned(tabs::TabHandle handle) const {
++  for (const auto& entry : tab_workspace_ids_) {
++    if (entry.handle == handle) {
++      return !entry.folder_id.empty();
++    }
++  }
++  return false;
++}
++
++void TabStripModel::ClearTabWorkspaceId(tabs::TabHandle handle) {
++  std::erase_if(tab_workspace_ids_, [handle](const TabWorkspaceEntry& entry) {
++    return entry.handle == handle;
++  });
++}
++
++std::vector<int> TabStripModel::GetTabIndicesInWorkspace(
++    const std::string& workspace_id) const {
++  std::vector<int> indices;
++  for (int i = 0; i < count(); ++i) {
++    const std::string id = GetTabWorkspaceId(i);
++    if ((id.empty() ? active_workspace_id_ : id) == workspace_id) {
++      indices.push_back(i);
++    }
++  }
++  return indices;
++}
++
++bool TabStripModel::IsTabInActiveWorkspace(int index) const {
++  const std::string id = GetTabWorkspaceId(index);
++  return (id.empty() ? active_workspace_id_ : id) == active_workspace_id_;
++}
++
+ bool TabStripModel::HasTabsClosedByCommand(tabs::TabHandle context_tab,
+                                            ContextMenuCommand id) const {
+   return !GetTabsClosedByCommand(context_tab, id).empty();

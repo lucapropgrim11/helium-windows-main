@@ -12,7 +12,7 @@ layout (VerticalTabStripRegionView) and Zen/frameless mode:
 
 --- a/chrome/app/chrome_command_ids.h
 +++ b/chrome/app/chrome_command_ids.h
-@@ -295,7 +295,18 @@
+@@ -295,6 +295,17 @@
  
  #define IDC_HELIUM_SERVICES_OPEN 40700
  
@@ -532,7 +532,7 @@ layout (VerticalTabStripRegionView) and Zen/frameless mode:
 +END_METADATA
 --- /dev/null
 +++ b/chrome/browser/ui/views/tabs/vertical/dia_folders_view.h
-@@ -0,0 +1,73 @@
+@@ -0,0 +1,74 @@
 +// Copyright 2026 The Helium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -609,7 +609,7 @@ layout (VerticalTabStripRegionView) and Zen/frameless mode:
 +#endif  // CHROME_BROWSER_UI_VIEWS_TABS_VERTICAL_DIA_FOLDERS_VIEW_H_
 --- /dev/null
 +++ b/chrome/browser/ui/views/tabs/vertical/dia_folders_view.cc
-@@ -0,0 +1,385 @@
+@@ -0,0 +1,387 @@
 +// Copyright 2026 The Helium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -999,7 +999,7 @@ layout (VerticalTabStripRegionView) and Zen/frameless mode:
 +END_METADATA
 --- a/chrome/browser/ui/views/tabs/vertical/BUILD.gn
 +++ b/chrome/browser/ui/views/tabs/vertical/BUILD.gn
-@@ -5,6 +5,32 @@
+@@ -5,5 +5,34 @@
  import("//chrome/common/features.gni")
  
 +source_set("dia_sidebar") {
@@ -1036,7 +1036,7 @@ layout (VerticalTabStripRegionView) and Zen/frameless mode:
      "top_container_button.h",
 --- a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h
 +++ b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h
-@@ -28,14 +28,20 @@
+@@ -28,13 +28,19 @@
  #include "ui/base/interaction/element_tracker.h"
  #include "ui/base/metadata/metadata_header_macros.h"
 +#include "base/scoped_observation.h"
@@ -1067,7 +1067,7 @@ layout (VerticalTabStripRegionView) and Zen/frameless mode:
    METADATA_HEADER(VerticalTabStripRegionView, BaseTabStripRegionView)
  
   public:
-@@ -186,6 +193,19 @@ class VerticalTabStripRegionView final
+@@ -186,8 +193,21 @@ class VerticalTabStripRegionView final
    void AddTabStripView(std::unique_ptr<views::View> view) override;
    std::unique_ptr<views::View> RemoveTabStripView(views::View* view) override;
  
@@ -1089,7 +1089,7 @@ layout (VerticalTabStripRegionView) and Zen/frameless mode:
  
   private:
    void UpdateExpandOnHoverState(std::optional<bool> hovered = std::nullopt);
-@@ -231,6 +251,10 @@ class VerticalTabStripRegionView final
+@@ -231,4 +251,8 @@ class VerticalTabStripRegionView final
    raw_ptr<views::View> content_area_view_ = nullptr;
 +  raw_ptr<DiaWorkspaceSwitcherView> dia_workspace_switcher_ = nullptr;
 +  raw_ptr<DiaPinnedAppsView> dia_pinned_apps_ = nullptr;
@@ -1098,7 +1098,7 @@ layout (VerticalTabStripRegionView) and Zen/frameless mode:
    // Whether a leading exclusion exists due to window controls.
    bool has_leading_exclusion_ = false;
    FloatingStyle floating_style_ = FloatingStyle::kNone;
-@@ -240,7 +263,10 @@ class VerticalTabStripRegionView final
+@@ -240,6 +263,9 @@ class VerticalTabStripRegionView final
    // Padding around the content area, set by UpdateInteriorMargin().
    gfx::Insets interior_margin_;
  
@@ -1126,7 +1126,7 @@ layout (VerticalTabStripRegionView) and Zen/frameless mode:
 +#include "ui/views/focus/focus_manager.h"
  #include "chrome/grit/generated_resources.h"
  #include "components/tabs/public/tab_group.h"
-@@ -160,5 +167,26 @@ VerticalTabStripRegionView::VerticalTabS
+@@ -160,6 +167,27 @@ VerticalTabStripRegionView::VerticalTabS
    const int region_horizontal_padding =
        GetLayoutConstant(LayoutConstant::kVerticalTabStripHorizontalPadding);
  
@@ -1164,7 +1164,7 @@ layout (VerticalTabStripRegionView) and Zen/frameless mode:
 +    focus_manager->UnregisterAccelerators(this);
 +  }
  
-@@ -420,6 +451,21 @@ void VerticalTabStripRegionView::AddedTo
+@@ -420,8 +451,23 @@ void VerticalTabStripRegionView::AddedTo
    BaseTabStripRegionView::AddedToWidget();
    paint_as_active_subscription_ =
        GetWidget()->RegisterPaintAsActiveChangedCallback(base::BindRepeating(
@@ -1212,7 +1212,7 @@ layout (VerticalTabStripRegionView) and Zen/frameless mode:
  
    if (state == tabs::VerticalTabStripCollapseState::kExpanded ||
        state == tabs::VerticalTabStripCollapseState::kCollapsed) {
-@@ -873,3 +929,109 @@ void VerticalTabStripRegionView::OnColla
+@@ -873,4 +929,110 @@ void VerticalTabStripRegionView::OnColla
    }
  }
  
@@ -1325,7 +1325,7 @@ layout (VerticalTabStripRegionView) and Zen/frameless mode:
  bool VerticalTabStripRegionView::IsCollapseButtonHovered() const {
 --- a/chrome/browser/ui/views/frame/BUILD.gn
 +++ b/chrome/browser/ui/views/frame/BUILD.gn
-@@ -568,7 +568,9 @@ source_set("vertical_tab_strip_region_vi
+@@ -568,6 +568,8 @@ source_set("vertical_tab_strip_region_vi
      "//chrome/browser/ui/views/tabs/common:impl",
      "//chrome/browser/ui/views/tabs/organizer",
      "//chrome/browser/ui/web_applications",

@@ -73,7 +73,7 @@ over BrowserView instead of immediately opening a blank new tab:
              base::Unretained(browser_)),
 --- /dev/null
 +++ b/chrome/browser/ui/views/tabs/vertical/dia_command_palette_view.h
-@@ -0,0 +1,68 @@
+@@ -0,0 +1,71 @@
 +// Copyright 2026 The Helium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -147,7 +147,7 @@ over BrowserView instead of immediately opening a blank new tab:
 +#endif  // CHROME_BROWSER_UI_VIEWS_TABS_VERTICAL_DIA_COMMAND_PALETTE_VIEW_H_
 --- /dev/null
 +++ b/chrome/browser/ui/views/tabs/vertical/dia_command_palette_view.cc
-@@ -0,0 +1,329 @@
+@@ -0,0 +1,328 @@
 +// Copyright 2026 The Helium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -486,7 +486,7 @@ over BrowserView instead of immediately opening a blank new tab:
      "dia_folders_view.cc",
      "dia_folders_view.h",
      "dia_pinned_apps_view.cc",
-@@ -16,13 +18,17 @@ source_set("dia_sidebar") {
+@@ -16,12 +18,16 @@ source_set("dia_sidebar") {
    deps = [
      "//base",
 +    "//base:i18n",

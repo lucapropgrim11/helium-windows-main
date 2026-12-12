@@ -203,7 +203,7 @@
  #include "chrome/browser/ui/immersive/immersive_mode_controller.h"
  #include "chrome/browser/ui/lens/lens_overlay_entry_point_controller.h"
  #include "chrome/browser/ui/omnibox/ai_mode_page_action_controller.h"
-@@ -641,7 +642,11 @@ void BrowserWindowFeatures::Init(BrowserWindowInterface* browser) {
+@@ -641,6 +642,10 @@ void BrowserWindowFeatures::Init(BrowserWindowInterface* browser) {
      workspace_service_ =
          GetUserDataFactory().CreateInstance<WorkspaceService>(
              *browser, browser, profile->GetPrefs());

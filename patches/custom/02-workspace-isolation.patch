@@ -101,9 +101,10 @@
  #include "chrome/browser/ui/incognito_allowed_url.h"
  #include "chrome/browser/ui/location_bar/location_bar.h"
  #include "chrome/browser/ui/navigator/browser_navigator_params.h"
-@@ -581,11 +582,21 @@ std::unique_ptr<content::WebContents> CreateTargetContents(
-     const NavigateParams& params,
-     const GURL& url) {
+@@ -571,12 +572,22 @@ std::unique_ptr<content::WebContents> CreateTargetContents(
+   // subsequent navigation is cross-process (i.e. cross-SiteInstance), then it
+   // will stay in the same BrowsingInstance (creating frame proxies as needed)
+   // preserving the requested opener relationship along the way.
 +  std::optional<content::StoragePartitionConfig> partition_config =
 +      containers::GetStoragePartitionConfigToInherit(params);
 +  if (!partition_config && params.browser) {

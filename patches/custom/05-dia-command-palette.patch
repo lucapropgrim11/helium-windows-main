@@ -83,7 +83,7 @@ over BrowserView instead of immediately opening a blank new tab:
 +    "//chrome/browser/profiles:profile",
      "//chrome/browser/ui:browser_commands",
      "//chrome/browser/ui:layout_constants",
-     "//chrome/browser/ui/browser_window:public",
+     "//chrome/browser/ui/browser_window",
      "//chrome/browser/ui/color:color_headers",
      "//chrome/browser/ui/helium:workspace_service",
      "//chrome/browser/ui/tabs:tab_strip",

@@ -40,9 +40,10 @@ layout (VerticalTabStripRegionView) and Zen/frameless mode:
  #include "chrome/browser/ui/lens/lens_overlay_controller.h"
  #include "chrome/browser/ui/managed_ui.h"
  #include "chrome/browser/ui/navigator/browser_navigator.h"
-@@ -1573,6 +1574,21 @@ void BrowserCommandController::HandleCom
-       ExecuteCommandWithDisposition(IDC_SAVE_PAGE, disposition, std::nullopt,
-                                     time_stamp);
+@@ -1580,7 +1581,22 @@ void BrowserCommandController::HandleCom
+       pref_service->SetBoolean(
+           prefs::kHeliumZenMode,
+           !pref_service->GetBoolean(prefs::kHeliumZenMode));
        break;
      }
 +    case IDC_SELECT_WORKSPACE_0:
@@ -1036,7 +1037,7 @@ layout (VerticalTabStripRegionView) and Zen/frameless mode:
      "top_container_button.h",
 --- a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h
 +++ b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h
-@@ -28,13 +28,19 @@
+@@ -28,15 +28,21 @@
  #include "ui/base/interaction/element_tracker.h"
  #include "ui/base/metadata/metadata_header_macros.h"
 +#include "base/scoped_observation.h"
@@ -1047,6 +1048,7 @@ layout (VerticalTabStripRegionView) and Zen/frameless mode:
  #include "ui/gfx/geometry/point.h"
  #include "ui/views/accessible_pane_view.h"
  #include "ui/views/controls/resize_area_delegate.h"
+ #include "ui/views/focus/focus_manager.h"
  #include "ui/views/layout/delegating_layout_manager.h"
  
  class BrowserView;
@@ -1056,18 +1058,20 @@ layout (VerticalTabStripRegionView) and Zen/frameless mode:
  class VerticalTabStripBottomContainer;
  class VerticalTabStripFocusSwipeController;
  class ShadowFrameView;
-@@ -54,7 +59,9 @@ class VerticalTabStripRegionView final
+@@ -54,10 +60,12 @@ class VerticalTabStripRegionView final
      : public BaseTabStripRegionView,
-       public views::LayoutDelegate,
        public views::ResizeAreaDelegate,
--      public views::AnimationDelegateViews {
-+      public views::AnimationDelegateViews,
+       public OmniboxTabHelper::Observer,
+       public tabs::VerticalTabStripStateController::Delegate,
+       public OrganizerPanelHost,
+-      public views::LayoutDelegate {
++      public views::LayoutDelegate,
 +      public WorkspaceService::Observer,
 +      public ui::AcceleratorTarget {
    METADATA_HEADER(VerticalTabStripRegionView, BaseTabStripRegionView)
  
   public:
-@@ -186,8 +193,21 @@ class VerticalTabStripRegionView final
+@@ -186,9 +194,22 @@ class VerticalTabStripRegionView final
    void AddTabStripView(std::unique_ptr<views::View> view) override;
    std::unique_ptr<views::View> RemoveTabStripView(views::View* view) override;
  
@@ -1087,9 +1091,9 @@ layout (VerticalTabStripRegionView) and Zen/frameless mode:
        tabs::VerticalTabStripCollapseState collapse_state);
 +  void SyncWorkspaceTabVisibility();
  
-  private:
-   void UpdateExpandOnHoverState(std::optional<bool> hovered = std::nullopt);
-@@ -231,4 +251,8 @@ class VerticalTabStripRegionView final
+   void OnAnimationProgressed(const BrowserAnimationController* controller,
+                              BrowserAnimationUpdate status);
+@@ -231,14 +252,21 @@ class VerticalTabStripRegionView final
    raw_ptr<views::View> content_area_view_ = nullptr;
 +  raw_ptr<DiaWorkspaceSwitcherView> dia_workspace_switcher_ = nullptr;
 +  raw_ptr<DiaPinnedAppsView> dia_pinned_apps_ = nullptr;
@@ -1098,7 +1102,9 @@ layout (VerticalTabStripRegionView) and Zen/frameless mode:
    // Whether a leading exclusion exists due to window controls.
    bool has_leading_exclusion_ = false;
    FloatingStyle floating_style_ = FloatingStyle::kNone;
-@@ -240,6 +263,9 @@ class VerticalTabStripRegionView final
+   int floating_corner_radius_ = 0;
+   bool floating_below_toolbar_ = false;
+ 
    // Padding around the content area, set by UpdateInteriorMargin().
    gfx::Insets interior_margin_;
  
@@ -1110,7 +1116,7 @@ layout (VerticalTabStripRegionView) and Zen/frameless mode:
    raw_ptr<views::ResizeArea> resize_area_ = nullptr;
 --- a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
 +++ b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
-@@ -54,8 +54,15 @@
+@@ -54,9 +54,16 @@
  #include "chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.h"
 +#include "chrome/browser/ui/views/tabs/common/split_tab_view.h"
 +#include "chrome/browser/ui/views/tabs/common/tab_view.h"
@@ -1154,7 +1160,7 @@ layout (VerticalTabStripRegionView) and Zen/frameless mode:
    bottom_button_container_ = content_area_view_->AddChildView(
        std::make_unique<VerticalTabStripBottomContainer>(
            state_controller_, root_action_item, browser_view->browser(),
-@@ -214,6 +242,9 @@ VerticalTabStripRegionView::VerticalTabS
+@@ -214,7 +242,10 @@ VerticalTabStripRegionView::VerticalTabS
    SetNotifyEnterExitOnChild(true);
    UpdateInteriorMargin();
  }
@@ -1163,35 +1169,35 @@ layout (VerticalTabStripRegionView) and Zen/frameless mode:
 +  if (views::FocusManager* focus_manager = GetFocusManager()) {
 +    focus_manager->UnregisterAccelerators(this);
 +  }
- 
-@@ -420,8 +451,23 @@ void VerticalTabStripRegionView::AddedTo
+   for (const auto& lock : hover_locks_) {
+@@ -355,11 +386,23 @@ void VerticalTabStripRegionView::AddedTo
    BaseTabStripRegionView::AddedToWidget();
    paint_as_active_subscription_ =
        GetWidget()->RegisterPaintAsActiveChangedCallback(base::BindRepeating(
-           &VerticalTabStripRegionView::OnPaintAsActiveChanged,
+           &VerticalTabStripRegionView::HandlePaintAsActiveChanged,
            base::Unretained(this)));
-+
-+  if (views::FocusManager* focus_manager = GetFocusManager()) {
+   if (GetFocusManager()) {
+     GetFocusManager()->AddFocusChangeListener(&focus_listener_);
 +    for (int i = 0; i < 9; ++i) {
-+      focus_manager->RegisterAccelerator(
++      GetFocusManager()->RegisterAccelerator(
 +          ui::Accelerator(
 +              static_cast<ui::KeyboardCode>(ui::VKEY_1 + i),
 +              ui::EF_PLATFORM_ACCELERATOR),
 +          ui::AcceleratorManager::kHighPriority, this);
-+      focus_manager->RegisterAccelerator(
++      GetFocusManager()->RegisterAccelerator(
 +          ui::Accelerator(
 +              static_cast<ui::KeyboardCode>(ui::VKEY_NUMPAD1 + i),
 +              ui::EF_PLATFORM_ACCELERATOR),
 +          ui::AcceleratorManager::kHighPriority, this);
 +    }
-+  }
+   }
  }
  
- void VerticalTabStripRegionView::AddTabStripView(std::unique_ptr<views::View> view) {
-@@ -820,6 +866,7 @@ void VerticalTabStripRegionView::AddTabS
-   // Pre-set the animation values to the appropriate state.
-   auto* const animation_controller =
-       browser_view()->GetBrowserAnimationController();
+ void VerticalTabStripRegionView::RemovedFromWidget() {
+@@ -835,7 +881,8 @@ void VerticalTabStripRegionView::AddTabS
+               base::Unretained(this)));
+ 
+   OnCollapseStateChanged(state_controller_->GetCollapseState());
 +  SyncWorkspaceTabVisibility();
  }
  
@@ -1212,7 +1218,7 @@ layout (VerticalTabStripRegionView) and Zen/frameless mode:
  
    if (state == tabs::VerticalTabStripCollapseState::kExpanded ||
        state == tabs::VerticalTabStripCollapseState::kCollapsed) {
-@@ -873,4 +929,110 @@ void VerticalTabStripRegionView::OnColla
+@@ -873,5 +929,111 @@ void VerticalTabStripRegionView::OnColla
    }
  }
  

@@ -12,9 +12,9 @@ layout (VerticalTabStripRegionView) and Zen/frameless mode:
 
 --- a/chrome/app/chrome_command_ids.h
 +++ b/chrome/app/chrome_command_ids.h
-@@ -295,6 +295,17 @@
- 
+@@ -300,6 +300,17 @@
  #define IDC_HELIUM_SERVICES_OPEN 40700
+ #define IDC_HELIUM_APPROVE_UPDATE 40701
  
 +// Workspace switching commands (Ctrl+1..9)
 +#define IDC_SELECT_WORKSPACE_0 40710
@@ -40,12 +40,10 @@ layout (VerticalTabStripRegionView) and Zen/frameless mode:
  #include "chrome/browser/ui/lens/lens_overlay_controller.h"
  #include "chrome/browser/ui/managed_ui.h"
  #include "chrome/browser/ui/navigator/browser_navigator.h"
-@@ -1580,7 +1581,22 @@ void BrowserCommandController::HandleCom
-       pref_service->SetBoolean(
-           prefs::kHeliumZenMode,
-           !pref_service->GetBoolean(prefs::kHeliumZenMode));
+@@ -1601,6 +1602,21 @@ void BrowserCommandController::HandleCommandWithDisposition(
+     case IDC_COPY_URL:
+       CopyURL(browser_, browser_->tab_strip_model()->GetActiveWebContents());
        break;
-     }
 +    case IDC_SELECT_WORKSPACE_0:
 +    case IDC_SELECT_WORKSPACE_1:
 +    case IDC_SELECT_WORKSPACE_2:
@@ -61,9 +59,10 @@ layout (VerticalTabStripRegionView) and Zen/frameless mode:
 +      }
 +      break;
 +    }
-     // Hosted App commands
-     case IDC_COPY_URL:
-@@ -2161,6 +2177,9 @@ void BrowserCommandController::InitComma
+     case IDC_OPEN_IN_CHROME:
+       OpenInChrome(browser_);
+       break;
+@@ -2173,6 +2189,9 @@ void BrowserCommandController::InitCommandState() {
    command_updater_->UpdateCommandEnabled(IDC_TOGGLE_ZEN_MODE_TOP_CHROME_PIN,
                                           false);
    command_updater_->UpdateCommandEnabled(IDC_TOGGLE_ZEN_MODE, normal_window);
@@ -73,541 +72,346 @@ layout (VerticalTabStripRegionView) and Zen/frameless mode:
  #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
    command_updater_->UpdateCommandEnabled(IDC_SCHEDULED_RESTART_DIALOG, true);
  #endif  // BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
---- /dev/null
-+++ b/chrome/browser/ui/views/tabs/vertical/dia_workspace_switcher_view.h
-@@ -0,0 +1,39 @@
-+// Copyright 2026 The Helium Authors
-+// Use of this source code is governed by a BSD-style license that can be
-+// found in the LICENSE file.
-+
-+#ifndef CHROME_BROWSER_UI_VIEWS_TABS_VERTICAL_DIA_WORKSPACE_SWITCHER_VIEW_H_
-+#define CHROME_BROWSER_UI_VIEWS_TABS_VERTICAL_DIA_WORKSPACE_SWITCHER_VIEW_H_
-+
-+#include "base/memory/raw_ptr.h"
-+#include "ui/base/metadata/metadata_header_macros.h"
-+#include "ui/views/layout/flex_layout_view.h"
-+
-+class WorkspaceService;
-+
-+// Minimalist Dia-inspired workspace switcher bar rendered at the top of the
-+// vertical sidebar. Displays compact workspace pills with color accents and
-+// active state indicators; adapts to collapsed sidebar width.
-+class DiaWorkspaceSwitcherView : public views::FlexLayoutView {
-+  METADATA_HEADER(DiaWorkspaceSwitcherView, views::FlexLayoutView)
-+
-+ public:
-+  explicit DiaWorkspaceSwitcherView(WorkspaceService* workspace_service);
-+  DiaWorkspaceSwitcherView(const DiaWorkspaceSwitcherView&) = delete;
-+  DiaWorkspaceSwitcherView& operator=(const DiaWorkspaceSwitcherView&) = delete;
-+  ~DiaWorkspaceSwitcherView() override;
-+
-+  // Rebuilds workspace pills from WorkspaceService state.
-+  void Refresh();
-+
-+  // Updates layout orientation and pill compactness for collapsed sidebar mode.
-+  void SetCollapsed(bool collapsed);
-+
-+ private:
-+  void ApplyLayoutOrientation();
-+
-+  raw_ptr<WorkspaceService> workspace_service_ = nullptr;
-+  bool collapsed_ = false;
-+};
-+
-+#endif  // CHROME_BROWSER_UI_VIEWS_TABS_VERTICAL_DIA_WORKSPACE_SWITCHER_VIEW_H_
---- /dev/null
-+++ b/chrome/browser/ui/views/tabs/vertical/dia_workspace_switcher_view.cc
-@@ -0,0 +1,183 @@
-+// Copyright 2026 The Helium Authors
-+// Use of this source code is governed by a BSD-style license that can be
-+// found in the LICENSE file.
-+
-+#include "chrome/browser/ui/views/tabs/vertical/dia_workspace_switcher_view.h"
-+
-+#include <algorithm>
-+#include <string>
-+
-+#include "base/functional/bind.h"
-+#include "base/strings/string_number_conversions.h"
-+#include "base/strings/utf_string_conversions.h"
-+#include "chrome/browser/ui/color/chrome_color_id.h"
-+#include "chrome/browser/ui/helium/workspace_service.h"
-+#include "chrome/browser/ui/layout_constants.h"
-+#include "ui/base/metadata/metadata_impl_macros.h"
-+#include "ui/color/color_provider.h"
-+#include "ui/gfx/canvas.h"
-+#include "ui/gfx/geometry/insets.h"
-+#include "ui/gfx/geometry/rounded_corners_f.h"
-+#include "ui/views/background.h"
-+#include "ui/views/border.h"
-+#include "ui/views/controls/button/label_button.h"
-+#include "ui/views/controls/highlight_path_generator.h"
-+#include "ui/views/view_class_properties.h"
-+
-+namespace {
-+
-+constexpr int kPillCornerRadius = 8;
-+constexpr int kPillHeight = 26;
-+constexpr int kCollapsedPillSize = 28;
-+constexpr int kPillGap = 4;
-+constexpr int kAccentBarHeight = 2;
-+
-+class WorkspacePillButton : public views::LabelButton {
-+ public:
-+  WorkspacePillButton(PressedCallback callback,
-+                      const std::u16string& label_text,
-+                      SkColor accent_color,
-+                      bool is_active,
-+                      bool is_collapsed)
-+      : views::LabelButton(std::move(callback), label_text),
-+        accent_color_(accent_color),
-+        is_active_(is_active),
-+        is_collapsed_(is_collapsed) {
-+    SetHorizontalAlignment(gfx::ALIGN_CENTER);
-+    SetFocusBehavior(FocusBehavior::ACCESSIBLE_ONLY);
-+    views::InstallRoundRectHighlightPathGenerator(this, gfx::Insets(),
-+                                                  kPillCornerRadius);
-+    if (is_collapsed_) {
-+      SetMinSize(gfx::Size(kCollapsedPillSize, kCollapsedPillSize));
-+      SetMaxSize(gfx::Size(kCollapsedPillSize, kCollapsedPillSize));
-+      SetBorder(views::CreateEmptyBorder(gfx::Insets(2)));
-+    } else {
-+      SetMinSize(gfx::Size(28, kPillHeight));
-+      SetBorder(views::CreateEmptyBorder(gfx::Insets::VH(4, 8)));
-+    }
-+
-+    label()->SetFontList(
-+        label()->font_list().DeriveWithWeight(
-+            is_active_ ? gfx::Font::Weight::SEMIBOLD
-+                       : gfx::Font::Weight::MEDIUM));
-+  }
-+
-+  void OnThemeChanged() override {
-+    views::LabelButton::OnThemeChanged();
-+    const auto* cp = GetColorProvider();
-+    if (!cp) {
-+      return;
-+    }
-+    if (is_active_) {
-+      SetBackground(views::CreateRoundedRectBackground(
-+          SkColorSetA(accent_color_, 34), kPillCornerRadius));
-+      SetEnabledTextColors(cp->GetColor(kColorTabForegroundActiveFrameActive));
-+    } else {
-+      SetBackground(nullptr);
-+      SetEnabledTextColors(
-+          cp->GetColor(kColorTabForegroundInactiveFrameActive));
-+    }
-+  }
-+
-+  void OnPaint(gfx::Canvas* canvas) override {
-+    views::LabelButton::OnPaint(canvas);
-+    if (is_active_) {
-+      cc::PaintFlags flags;
-+      flags.setAntiAlias(true);
-+      flags.setColor(accent_color_);
-+      const int bar_width = std::max(10, width() / 2);
-+      const int bar_x = (width() - bar_width) / 2;
-+      const int bar_y = height() - kAccentBarHeight - 1;
-+      canvas->DrawRoundRect(
-+          gfx::RectF(bar_x, bar_y, bar_width, kAccentBarHeight), 1.0f, flags);
-+    }
-+  }
-+
-+ private:
-+  SkColor accent_color_;
-+  bool is_active_;
-+  bool is_collapsed_;
-+};
-+
-+std::u16string GetWorkspaceBadgeText(const WorkspaceConfig& config,
-+                                     bool collapsed) {
-+  if (!config.icon.empty()) {
-+    return base::UTF8ToUTF16(config.icon);
-+  }
-+  if (config.name.empty()) {
-+    return u"W";
-+  }
-+  const size_t len = collapsed ? 1 : std::min<size_t>(2, config.name.size());
-+  return base::UTF8ToUTF16(config.name.substr(0, len));
-+}
-+
-+}  // namespace
-+
-+DiaWorkspaceSwitcherView::DiaWorkspaceSwitcherView(
-+    WorkspaceService* workspace_service)
-+    : workspace_service_(workspace_service) {
-+  SetCollapseMargins(true);
-+  ApplyLayoutOrientation();
-+  Refresh();
-+}
-+
-+DiaWorkspaceSwitcherView::~DiaWorkspaceSwitcherView() = default;
-+
-+void DiaWorkspaceSwitcherView::SetCollapsed(bool collapsed) {
-+  if (collapsed_ == collapsed) {
-+    return;
-+  }
-+  collapsed_ = collapsed;
-+  ApplyLayoutOrientation();
-+  Refresh();
-+}
-+
-+void DiaWorkspaceSwitcherView::ApplyLayoutOrientation() {
-+  SetOrientation(collapsed_ ? views::LayoutOrientation::kVertical
-+                            : views::LayoutOrientation::kHorizontal);
-+  SetMainAxisAlignment(views::LayoutAlignment::kStart);
-+  SetCrossAxisAlignment(views::LayoutAlignment::kCenter);
-+  SetDefault(views::kMarginsKey, gfx::Insets(kPillGap / 2));
-+  const int h_pad =
-+      GetLayoutConstant(LayoutConstant::kVerticalTabStripHorizontalPadding);
-+  SetInteriorMargin(gfx::Insets::VH(4, h_pad));
-+}
-+
-+void DiaWorkspaceSwitcherView::Refresh() {
-+  RemoveAllChildViews();
-+  if (!workspace_service_) {
-+    SetVisible(false);
-+    return;
-+  }
-+
-+  const auto& workspaces = workspace_service_->GetWorkspaces();
-+  const WorkspaceId& active_id = workspace_service_->GetActiveWorkspaceId();
-+  SetVisible(!workspaces.empty());
-+
-+  for (size_t i = 0; i < workspaces.size(); ++i) {
-+    const WorkspaceConfig& ws = workspaces[i];
-+    const bool is_active = (ws.id == active_id);
-+    auto button = std::make_unique<WorkspacePillButton>(
-+        base::BindRepeating(&WorkspaceService::SwitchWorkspace,
-+                            base::Unretained(workspace_service_), ws.id),
-+        GetWorkspaceBadgeText(ws, collapsed_), ws.color, is_active, collapsed_);
-+
-+    std::u16string tooltip = base::UTF8ToUTF16(ws.name);
-+    if (i < 9) {
-+      tooltip += u" (Ctrl+" + base::NumberToString16(i + 1) + u")";
-+    }
-+    button->SetTooltipText(tooltip);
-+    button->SetAccessibleName(tooltip);
-+    if (!collapsed_) {
-+      button->SetProperty(
-+          views::kFlexBehaviorKey,
-+          views::FlexSpecification(views::MinimumFlexSizeRule::kScaleToMinimum,
-+                                   views::MaximumFlexSizeRule::kPreferred));
-+    }
-+    AddChildView(std::move(button));
-+  }
-+  InvalidateLayout();
-+}
-+
-+BEGIN_METADATA(DiaWorkspaceSwitcherView)
-+END_METADATA
---- /dev/null
-+++ b/chrome/browser/ui/views/tabs/vertical/dia_pinned_apps_view.h
-@@ -0,0 +1,39 @@
-+// Copyright 2026 The Helium Authors
-+// Use of this source code is governed by a BSD-style license that can be
-+// found in the LICENSE file.
-+
-+#ifndef CHROME_BROWSER_UI_VIEWS_TABS_VERTICAL_DIA_PINNED_APPS_VIEW_H_
-+#define CHROME_BROWSER_UI_VIEWS_TABS_VERTICAL_DIA_PINNED_APPS_VIEW_H_
-+
-+#include "base/memory/raw_ptr.h"
-+#include "ui/base/metadata/metadata_header_macros.h"
-+#include "ui/views/layout/flex_layout_view.h"
-+
-+class WorkspaceService;
-+
-+// Dedicated pinned web-apps icon rail/grid for the active workspace (e.g.
-+// mail, calendar, tools). Clicking an icon launches or focuses the app in the
-+// active workspace's isolated StoragePartition.
-+class DiaPinnedAppsView : public views::FlexLayoutView {
-+  METADATA_HEADER(DiaPinnedAppsView, views::FlexLayoutView)
-+
-+ public:
-+  explicit DiaPinnedAppsView(WorkspaceService* workspace_service);
-+  DiaPinnedAppsView(const DiaPinnedAppsView&) = delete;
-+  DiaPinnedAppsView& operator=(const DiaPinnedAppsView&) = delete;
-+  ~DiaPinnedAppsView() override;
-+
-+  // Rebuilds pinned web-app tiles for the active workspace.
-+  void Refresh();
-+
-+  // Updates layout for collapsed vs uncollapsed sidebar width.
-+  void SetCollapsed(bool collapsed);
-+
-+ private:
-+  void ApplyLayoutOrientation();
-+
-+  raw_ptr<WorkspaceService> workspace_service_ = nullptr;
-+  bool collapsed_ = false;
-+};
-+
-+#endif  // CHROME_BROWSER_UI_VIEWS_TABS_VERTICAL_DIA_PINNED_APPS_VIEW_H_
---- /dev/null
-+++ b/chrome/browser/ui/views/tabs/vertical/dia_pinned_apps_view.cc
-@@ -0,0 +1,185 @@
-+// Copyright 2026 The Helium Authors
-+// Use of this source code is governed by a BSD-style license that can be
-+// found in the LICENSE file.
-+
+--- a/chrome/browser/ui/views/frame/BUILD.gn
++++ b/chrome/browser/ui/views/frame/BUILD.gn
+@@ -568,6 +568,8 @@ source_set("vertical_tab_strip_region_view") {
+     "//chrome/browser/ui/views/tabs/common:impl",
+     "//chrome/browser/ui/views/tabs/organizer",
+     "//chrome/browser/ui/web_applications",
++    "//chrome/browser/ui/helium:workspace_service",
++    "//chrome/browser/ui/views/tabs/vertical:dia_sidebar",
+     "//chrome/browser/ui:view_ids",
+     "//ui/base/dragdrop:types",
+     "//ui/compositor",
+--- a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
++++ b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
+@@ -52,11 +52,18 @@
+ #include "chrome/browser/ui/views/tabs/common/tab_strip_view.h"
+ #include "chrome/browser/ui/views/tabs/common/tab_view.h"
+ #include "chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.h"
++#include "chrome/browser/ui/views/tabs/common/split_tab_view.h"
++#include "chrome/browser/ui/views/tabs/common/tab_view.h"
+ #include "chrome/browser/ui/views/tabs/organizer/organizer_panel_view.h"
+ #include "chrome/browser/ui/views/tabs/shared/drop_arrow.h"
++#include "chrome/browser/ui/views/tabs/vertical/dia_folders_view.h"
 +#include "chrome/browser/ui/views/tabs/vertical/dia_pinned_apps_view.h"
++#include "chrome/browser/ui/views/tabs/vertical/dia_workspace_switcher_view.h"
+ #include "chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_bottom_container.h"
+ #include "chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_focus_swipe_controller.h"
+ #include "chrome/browser/ui/web_applications/app_browser_controller.h"
++#include "ui/events/keycodes/keyboard_codes.h"
++#include "ui/views/focus/focus_manager.h"
+ #include "chrome/grit/generated_resources.h"
+ #include "components/tabs/public/tab_group.h"
+ #include "components/tabs/public/tab_interface.h"
+@@ -160,6 +167,27 @@ VerticalTabStripRegionView::VerticalTabStripRegionView(
+   const int region_horizontal_padding =
+       GetLayoutConstant(LayoutConstant::kVerticalTabStripHorizontalPadding);
+ 
++  WorkspaceService* workspace_service =
++      WorkspaceService::From(browser_view->browser());
++  dia_workspace_switcher_ = content_area_view_->AddChildView(
++      std::make_unique<DiaWorkspaceSwitcherView>(workspace_service));
++  dia_pinned_apps_ = content_area_view_->AddChildView(
++      std::make_unique<DiaPinnedAppsView>(workspace_service));
++  dia_folders_view_ = content_area_view_->AddChildView(
++      std::make_unique<DiaFoldersView>(workspace_service,
++                                       browser_view->browser()));
++  auto* const dia_separator =
++      content_area_view_->AddChildView(std::make_unique<FrameSeparator>());
++  dia_separator->SetProperty(
++      views::kMarginsKey, gfx::Insets::VH(2, region_horizontal_padding));
++  dia_separator->SetColorId(kColorTabDividerFrameActive);
++  dia_separator->SetInactiveColorId(kColorTabDividerFrameInactive);
++  dia_apps_separator_ = dia_separator;
++  dia_apps_separator_->SetVisible(dia_pinned_apps_->GetVisible());
++  if (workspace_service) {
++    workspace_observation_.Observe(workspace_service);
++  }
 +
-+#include <string>
+   bottom_button_container_ = content_area_view_->AddChildView(
+       std::make_unique<VerticalTabStripBottomContainer>(
+           state_controller_, root_action_item, browser_view->browser(),
+@@ -218,6 +246,9 @@ VerticalTabStripRegionView::VerticalTabStripRegionView(
+ }
+ 
+ VerticalTabStripRegionView::~VerticalTabStripRegionView() {
++  if (views::FocusManager* focus_manager = GetFocusManager()) {
++    focus_manager->UnregisterAccelerators(this);
++  }
+   for (const auto& lock : hover_locks_) {
+     lock->ClearRegionViewOnDestruction();
+   }
+@@ -416,6 +447,18 @@ void VerticalTabStripRegionView::AddedToWidget() {
+           base::Unretained(this)));
+   if (GetFocusManager()) {
+     GetFocusManager()->AddFocusChangeListener(&focus_listener_);
++    for (int i = 0; i < 9; ++i) {
++      GetFocusManager()->RegisterAccelerator(
++          ui::Accelerator(
++              static_cast<ui::KeyboardCode>(ui::VKEY_1 + i),
++              ui::EF_PLATFORM_ACCELERATOR),
++          ui::AcceleratorManager::kHighPriority, this);
++      GetFocusManager()->RegisterAccelerator(
++          ui::Accelerator(
++              static_cast<ui::KeyboardCode>(ui::VKEY_NUMPAD1 + i),
++              ui::EF_PLATFORM_ACCELERATOR),
++          ui::AcceleratorManager::kHighPriority, this);
++    }
+   }
+ }
+ 
+@@ -891,6 +934,7 @@ void VerticalTabStripRegionView::AddTabStripView(
+               base::Unretained(this)));
+ 
+   OnCollapseStateChanged(state_controller_->GetCollapseState());
++  SyncWorkspaceTabVisibility();
+ }
+ 
+ std::unique_ptr<views::View> VerticalTabStripRegionView::RemoveTabStripView(
+@@ -937,6 +981,15 @@ void VerticalTabStripRegionView::OnCollapseStateChanged(
+   if (tab_strip_view()) {
+     tab_strip_view()->SetCollapsedState(collapsed);
+   }
++  if (dia_workspace_switcher_) {
++    dia_workspace_switcher_->SetCollapsed(collapsed);
++  }
++  if (dia_pinned_apps_) {
++    dia_pinned_apps_->SetCollapsed(collapsed);
++  }
++  if (dia_folders_view_) {
++    dia_folders_view_->SetCollapsed(collapsed);
++  }
+ 
+   if (state == tabs::VerticalTabStripCollapseState::kExpanded ||
+       state == tabs::VerticalTabStripCollapseState::kCollapsed) {
+@@ -944,6 +997,112 @@ void VerticalTabStripRegionView::OnCollapseStateChanged(
+   }
+ }
+ 
++void VerticalTabStripRegionView::OnActiveWorkspaceChanged(
++    const WorkspaceId& old_id,
++    const WorkspaceId& new_id) {
++  if (dia_workspace_switcher_) {
++    dia_workspace_switcher_->Refresh();
++  }
++  if (dia_pinned_apps_) {
++    dia_pinned_apps_->Refresh();
++    if (dia_apps_separator_) {
++      dia_apps_separator_->SetVisible(dia_pinned_apps_->GetVisible());
++    }
++  }
++  if (dia_folders_view_) {
++    dia_folders_view_->Refresh();
++  }
++  SyncWorkspaceTabVisibility();
++}
 +
-+#include "base/functional/bind.h"
-+#include "base/hash/hash.h"
-+#include "base/strings/string_util.h"
-+#include "base/strings/utf_string_conversions.h"
-+#include "chrome/browser/ui/color/chrome_color_id.h"
-+#include "chrome/browser/ui/helium/workspace_service.h"
-+#include "chrome/browser/ui/layout_constants.h"
-+#include "components/tabs/public/tab_interface.h"
-+#include "content/public/browser/web_contents.h"
-+#include "ui/base/metadata/metadata_impl_macros.h"
-+#include "ui/color/color_provider.h"
-+#include "ui/gfx/canvas.h"
-+#include "ui/gfx/geometry/insets.h"
-+#include "ui/views/background.h"
-+#include "ui/views/border.h"
-+#include "ui/views/controls/button/label_button.h"
-+#include "ui/views/controls/highlight_path_generator.h"
-+#include "ui/views/view_class_properties.h"
-+#include "url/gurl.h"
++void VerticalTabStripRegionView::OnWorkspacesChanged() {
++  if (dia_workspace_switcher_) {
++    dia_workspace_switcher_->Refresh();
++  }
++  if (dia_pinned_apps_) {
++    dia_pinned_apps_->Refresh();
++    if (dia_apps_separator_) {
++      dia_apps_separator_->SetVisible(dia_pinned_apps_->GetVisible());
++    }
++  }
++  if (dia_folders_view_) {
++    dia_folders_view_->Refresh();
++  }
++  SyncWorkspaceTabVisibility();
++}
 +
-+namespace {
++void VerticalTabStripRegionView::OnTabWorkspaceChanged(
++    tabs::TabInterface* tab,
++    const WorkspaceId& old_id,
++    const WorkspaceId& new_id) {
++  if (dia_pinned_apps_) {
++    dia_pinned_apps_->Refresh();
++  }
++  SyncWorkspaceTabVisibility();
++}
 +
-+constexpr int kAppTileSize = 32;
-+constexpr int kAppTileCornerRadius = 8;
-+constexpr int kAppTileGap = 4;
-+constexpr int kActiveDotRadius = 2;
++bool VerticalTabStripRegionView::AcceleratorPressed(
++    const ui::Accelerator& accelerator) {
++  auto* workspace_service = WorkspaceService::From(browser_view()->browser());
++  if (!workspace_service) {
++    return false;
++  }
++  const ui::KeyboardCode code = accelerator.key_code();
++  size_t index = 0;
++  if (code >= ui::VKEY_1 && code <= ui::VKEY_9) {
++    index = static_cast<size_t>(code - ui::VKEY_1);
++  } else if (code >= ui::VKEY_NUMPAD1 && code <= ui::VKEY_NUMPAD9) {
++    index = static_cast<size_t>(code - ui::VKEY_NUMPAD1);
++  } else {
++    return false;
++  }
++  workspace_service->SwitchWorkspaceByIndex(index);
++  return true;
++}
 +
-+SkColor ComputeTileTint(const GURL& url) {
-+  const uint32_t h = base::PersistentHash(url.host());
-+  constexpr SkColor kPalette[] = {
-+      SkColorSetRGB(0x5E, 0x81, 0xAC), SkColorSetRGB(0xA3, 0xBE, 0x8C),
-+      SkColorSetRGB(0xB4, 0x8E, 0xAD), SkColorSetRGB(0xD0, 0x87, 0x70),
-+      SkColorSetRGB(0x88, 0xC0, 0xD0), SkColorSetRGB(0xEB, 0xCB, 0x8B),
++bool VerticalTabStripRegionView::CanHandleAccelerators() const {
++  return GetVisible() && state_controller_ &&
++         state_controller_->ShouldDisplayVerticalTabs();
++}
++
++void VerticalTabStripRegionView::SyncWorkspaceTabVisibility() {
++  auto* workspace_service = WorkspaceService::From(browser_view()->browser());
++  if (!workspace_service || !tab_strip_view()) {
++    return;
++  }
++  auto* scroll_view = tab_strip_view()->unpinned_tabs_scroll_view();
++  if (!scroll_view || !scroll_view->contents()) {
++    return;
++  }
++  auto is_active_tab = [workspace_service](const TabView* tv) {
++    if (!tv) {
++      return false;
++    }
++    const tabs::TabInterface* tab = tv->GetTabInterface();
++    return !tab || workspace_service->IsTabInActiveWorkspace(tab);
 +  };
-+  return kPalette[h % std::size(kPalette)];
-+}
-+
-+std::u16string ComputeAppMonogram(const GURL& url) {
-+  std::string host = url.host();
-+  if (base::StartsWith(host, "www.")) {
-+    host = host.substr(4);
-+  }
-+  if (host.empty()) {
-+    return u"A";
-+  }
-+  return base::ToUpperASCII(base::UTF8ToUTF16(host.substr(0, 1)));
-+}
-+
-+class PinnedAppTileButton : public views::LabelButton {
-+ public:
-+  PinnedAppTileButton(PressedCallback callback,
-+                      const GURL& url,
-+                      bool is_open,
-+                      bool is_hibernated)
-+      : views::LabelButton(std::move(callback), ComputeAppMonogram(url)),
-+        tint_(ComputeTileTint(url)),
-+        is_open_(is_open),
-+        is_hibernated_(is_hibernated) {
-+    SetHorizontalAlignment(gfx::ALIGN_CENTER);
-+    SetMinSize(gfx::Size(kAppTileSize, kAppTileSize));
-+    SetMaxSize(gfx::Size(kAppTileSize, kAppTileSize));
-+    SetFocusBehavior(FocusBehavior::ACCESSIBLE_ONLY);
-+    SetBorder(views::CreateEmptyBorder(gfx::Insets(2)));
-+    views::InstallRoundRectHighlightPathGenerator(this, gfx::Insets(),
-+                                                  kAppTileCornerRadius);
-+    label()->SetFontList(
-+        label()->font_list().DeriveWithSizeDelta(1).DeriveWithWeight(
-+            gfx::Font::Weight::SEMIBOLD));
-+  }
-+
-+  void OnThemeChanged() override {
-+    views::LabelButton::OnThemeChanged();
-+    const uint8_t bg_alpha = is_open_ && !is_hibernated_ ? 46 : 24;
-+    SetBackground(views::CreateRoundedRectBackground(
-+        SkColorSetA(tint_, bg_alpha), kAppTileCornerRadius));
-+    if (const auto* cp = GetColorProvider()) {
-+      const SkColor fg = cp->GetColor(kColorTabForegroundActiveFrameActive);
-+      SetEnabledTextColors(is_hibernated_ ? SkColorSetA(fg, 150) : fg);
-+    }
-+  }
-+
-+  void OnPaint(gfx::Canvas* canvas) override {
-+    views::LabelButton::OnPaint(canvas);
-+    if (is_open_) {
-+      cc::PaintFlags flags;
-+      flags.setAntiAlias(true);
-+      flags.setColor(is_hibernated_ ? SkColorSetA(tint_, 140) : tint_);
-+      canvas->DrawCircle(
-+          gfx::PointF(width() / 2.0f, height() - kActiveDotRadius - 2.0f),
-+          kActiveDotRadius, flags);
-+    }
-+  }
-+
-+ private:
-+  SkColor tint_;
-+  bool is_open_;
-+  bool is_hibernated_;
-+};
-+
-+}  // namespace
-+
-+DiaPinnedAppsView::DiaPinnedAppsView(WorkspaceService* workspace_service)
-+    : workspace_service_(workspace_service) {
-+  SetCollapseMargins(true);
-+  ApplyLayoutOrientation();
-+  Refresh();
-+}
-+
-+DiaPinnedAppsView::~DiaPinnedAppsView() = default;
-+
-+void DiaPinnedAppsView::SetCollapsed(bool collapsed) {
-+  if (collapsed_ == collapsed) {
-+    return;
-+  }
-+  collapsed_ = collapsed;
-+  ApplyLayoutOrientation();
-+  Refresh();
-+}
-+
-+void DiaPinnedAppsView::ApplyLayoutOrientation() {
-+  SetOrientation(collapsed_ ? views::LayoutOrientation::kVertical
-+                            : views::LayoutOrientation::kHorizontal);
-+  SetMainAxisAlignment(views::LayoutAlignment::kStart);
-+  SetCrossAxisAlignment(views::LayoutAlignment::kCenter);
-+  SetDefault(views::kMarginsKey, gfx::Insets(kAppTileGap / 2));
-+  const int h_pad =
-+      GetLayoutConstant(LayoutConstant::kVerticalTabStripHorizontalPadding);
-+  SetInteriorMargin(gfx::Insets::VH(4, h_pad));
-+}
-+
-+void DiaPinnedAppsView::Refresh() {
-+  RemoveAllChildViews();
-+  if (!workspace_service_) {
-+    SetVisible(false);
-+    return;
-+  }
-+
-+  const WorkspaceConfig* active =
-+      workspace_service_->GetWorkspaceById(workspace_service_->GetActiveWorkspaceId());
-+  if (!active || active->pinned_app_urls.empty()) {
-+    SetVisible(false);
-+    InvalidateLayout();
-+    return;
-+  }
-+
-+  SetVisible(true);
-+  const auto active_tabs = workspace_service_->GetTabsInWorkspace(active->id);
-+
-+  for (const GURL& app_url : active->pinned_app_urls) {
-+    bool is_open = false;
-+    bool is_hibernated = false;
-+    for (tabs::TabInterface* tab : active_tabs) {
-+      content::WebContents* wc = tab ? tab->GetContents() : nullptr;
-+      if (wc && wc->GetVisibleURL().EqualsIgnoringRef(app_url)) {
-+        is_open = true;
-+        is_hibernated = wc->WasDiscarded();
-+        break;
++  for (views::View* child : scroll_view->contents()->children()) {
++    if (auto* tab_view = views::AsViewClass<TabView>(child)) {
++      const tabs::TabInterface* tab = tab_view->GetTabInterface();
++      const bool in_folder = tab && workspace_service->IsTabPinnedInFolder(tab);
++      const bool show = is_active_tab(tab_view) && !in_folder;
++      tab_view->SetVisible(show);
++    } else if (auto* split_view = views::AsViewClass<SplitTabView>(child)) {
++      // Keep SplitTabView visible if any split child tab is active in workspace.
++      bool any_visible = false;
++      for (views::View* sub : split_view->children()) {
++        if (auto* sub_tab = views::AsViewClass<TabView>(sub)) {
++          if (is_active_tab(sub_tab)) {
++            any_visible = true;
++          }
++        }
 +      }
++      split_view->SetVisible(any_visible);
 +    }
-+
-+    auto tile = std::make_unique<PinnedAppTileButton>(
-+        base::BindRepeating(
-+            [](WorkspaceService* ws, GURL url) {
-+              ws->LaunchOrFocusPinnedApp(url);
-+            },
-+            base::Unretained(workspace_service_), app_url),
-+        app_url, is_open, is_hibernated);
-+    const std::u16string tooltip = base::UTF8ToUTF16(app_url.spec());
-+    tile->SetTooltipText(tooltip);
-+    tile->SetAccessibleName(tooltip);
-+    AddChildView(std::move(tile));
 +  }
-+  InvalidateLayout();
++  tab_strip_view()->InvalidateLayout();
 +}
 +
-+BEGIN_METADATA(DiaPinnedAppsView)
-+END_METADATA
---- /dev/null
-+++ b/chrome/browser/ui/views/tabs/vertical/dia_folders_view.h
-@@ -0,0 +1,74 @@
-+// Copyright 2026 The Helium Authors
-+// Use of this source code is governed by a BSD-style license that can be
-+// found in the LICENSE file.
+ bool VerticalTabStripRegionView::IsCollapseButtonHovered() const {
+   const auto* button = browser_view()->GetViewByID(
+       VIEW_ID_COLLAPSE_VERTICAL_TABS_BUTTON);
+--- a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h
++++ b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h
+@@ -27,6 +27,9 @@
+ #include "components/tabs/public/tab_interface.h"
+ #include "ui/base/interaction/element_tracker.h"
+ #include "ui/base/metadata/metadata_header_macros.h"
++#include "base/scoped_observation.h"
++#include "chrome/browser/ui/helium/workspace_service.h"
++#include "ui/base/accelerators/accelerator.h"
+ #include "ui/events/event_handler.h"
+ #include "ui/gfx/geometry/insets.h"
+ #include "ui/gfx/geometry/point.h"
+@@ -36,6 +39,9 @@
+ #include "ui/views/layout/delegating_layout_manager.h"
+ 
+ class BrowserView;
++class DiaFoldersView;
++class DiaPinnedAppsView;
++class DiaWorkspaceSwitcherView;
+ class VerticalTabStripBottomContainer;
+ class VerticalTabStripFocusSwipeController;
+ class ShadowFrameView;
+@@ -58,7 +64,9 @@ class VerticalTabStripRegionView final
+       public OmniboxTabHelper::Observer,
+       public tabs::VerticalTabStripStateController::Delegate,
+       public OrganizerPanelHost,
+-      public views::LayoutDelegate {
++      public views::LayoutDelegate,
++      public WorkspaceService::Observer,
++      public ui::AcceleratorTarget {
+   METADATA_HEADER(VerticalTabStripRegionView, BaseTabStripRegionView)
+ 
+  public:
+@@ -186,8 +194,21 @@ class VerticalTabStripRegionView final
+   void AddTabStripView(std::unique_ptr<views::View> view) override;
+   std::unique_ptr<views::View> RemoveTabStripView(views::View* view) override;
+ 
++  // WorkspaceService::Observer:
++  void OnActiveWorkspaceChanged(const WorkspaceId& old_id,
++                                const WorkspaceId& new_id) override;
++  void OnWorkspacesChanged() override;
++  void OnTabWorkspaceChanged(tabs::TabInterface* tab,
++                             const WorkspaceId& old_id,
++                             const WorkspaceId& new_id) override;
 +
-+#ifndef CHROME_BROWSER_UI_VIEWS_TABS_VERTICAL_DIA_FOLDERS_VIEW_H_
-+#define CHROME_BROWSER_UI_VIEWS_TABS_VERTICAL_DIA_FOLDERS_VIEW_H_
++  // ui::AcceleratorTarget:
++  bool AcceleratorPressed(const ui::Accelerator& accelerator) override;
++  bool CanHandleAccelerators() const override;
 +
-+#include <memory>
-+#include <string>
+   void OnCollapseStateChanged(
+       tabs::VerticalTabStripCollapseState collapse_state);
++  void SyncWorkspaceTabVisibility();
+ 
+   void OnAnimationProgressed(const BrowserAnimationController* controller,
+                              BrowserAnimationUpdate status);
+@@ -229,6 +250,10 @@ class VerticalTabStripRegionView final
+   double organizer_panel_show_percent_ = 0.0;
+ 
+   raw_ptr<views::View> content_area_view_ = nullptr;
++  raw_ptr<DiaWorkspaceSwitcherView> dia_workspace_switcher_ = nullptr;
++  raw_ptr<DiaPinnedAppsView> dia_pinned_apps_ = nullptr;
++  raw_ptr<DiaFoldersView> dia_folders_view_ = nullptr;
++  raw_ptr<views::View> dia_apps_separator_ = nullptr;
+   // Whether a leading exclusion exists due to window controls.
+   bool has_leading_exclusion_ = false;
+   FloatingStyle floating_style_ = FloatingStyle::kNone;
+@@ -238,6 +263,9 @@ class VerticalTabStripRegionView final
+   // Padding around the content area, set by UpdateInteriorMargin().
+   gfx::Insets interior_margin_;
+ 
++  base::ScopedObservation<WorkspaceService, WorkspaceService::Observer>
++      workspace_observation_{this};
 +
-+#include "base/memory/raw_ptr.h"
-+#include "ui/base/metadata/metadata_header_macros.h"
-+#include "ui/views/context_menu_controller.h"
-+#include "ui/views/controls/textfield/textfield_controller.h"
-+#include "ui/views/layout/flex_layout_view.h"
+   raw_ptr<VerticalTabStripBottomContainer> bottom_button_container_ = nullptr;
+   raw_ptr<views::View> gemini_button_ = nullptr;
+   raw_ptr<views::ResizeArea> resize_area_ = nullptr;
+--- a/chrome/browser/ui/views/tabs/vertical/BUILD.gn
++++ b/chrome/browser/ui/views/tabs/vertical/BUILD.gn
+@@ -5,6 +5,35 @@
+ import("//build/config/ui.gni")
+ import("//chrome/common/features.gni")
+ 
++source_set("dia_sidebar") {
++  sources = [
++    "dia_folders_view.cc",
++    "dia_folders_view.h",
++    "dia_pinned_apps_view.cc",
++    "dia_pinned_apps_view.h",
++    "dia_workspace_switcher_view.cc",
++    "dia_workspace_switcher_view.h",
++  ]
++  deps = [
++    "//base",
++    "//chrome/app:command_ids",
++    "//chrome/browser/ui:browser_commands",
++    "//chrome/browser/ui:layout_constants",
++    "//chrome/browser/ui/browser_window:public",
++    "//chrome/browser/ui/color:color_headers",
++    "//chrome/browser/ui/helium:workspace_service",
++    "//chrome/browser/ui/tabs:tab_strip",
++    "//components/tabs:public",
++    "//content/public/browser",
++    "//ui/base",
++    "//ui/base/metadata",
++    "//ui/color",
++    "//ui/gfx",
++    "//ui/views",
++    "//url",
++  ]
++}
 +
-+class BrowserWindowInterface;
-+class WorkspaceService;
-+
-+namespace ui {
-+class SimpleMenuModel;
-+}  // namespace ui
-+
-+namespace views {
-+class MenuRunner;
-+class Textfield;
-+}  // namespace views
-+
-+// Renders collapsible sidebar folders (WorkspaceFolder) with nested pinned
-+// tabs (no close 'x' button; unpin/detach only), followed by the horizontal
-+// divider with "Clear", "+ New Tab", and "Reopen Last Closed Tab" actions.
-+class DiaFoldersView : public views::FlexLayoutView,
-+                       public views::ContextMenuController,
-+                       public views::TextfieldController {
-+  METADATA_HEADER(DiaFoldersView, views::FlexLayoutView)
-+
-+ public:
-+  DiaFoldersView(WorkspaceService* workspace_service,
-+                 BrowserWindowInterface* browser);
-+  DiaFoldersView(const DiaFoldersView&) = delete;
-+  DiaFoldersView& operator=(const DiaFoldersView&) = delete;
-+  ~DiaFoldersView() override;
-+
-+  void Refresh();
-+  void SetCollapsed(bool collapsed);
-+
-+  // views::ContextMenuController:
-+  void ShowContextMenuForViewImpl(
-+      views::View* source,
-+      const gfx::Point& point,
-+      ui::mojom::MenuSourceType source_type) override;
-+
-+  // views::TextfieldController:
-+  bool HandleKeyEvent(views::Textfield* sender,
-+                      const ui::KeyEvent& key_event) override;
-+
-+ private:
-+  void ShowFolderContextMenu(const std::string& folder_id,
-+                             const gfx::Point& screen_point);
-+  void BeginRenameFolder(const std::string& folder_id);
-+  void CommitRenameFolder();
-+  void CancelRenameFolder();
-+
-+  raw_ptr<WorkspaceService> workspace_service_ = nullptr;
-+  raw_ptr<BrowserWindowInterface> browser_ = nullptr;
-+  bool collapsed_ = false;
-+  std::string renaming_folder_id_;
-+  raw_ptr<views::Textfield> rename_field_ = nullptr;
-+  std::unique_ptr<ui::SimpleMenuModel::Delegate> menu_delegate_;
-+  std::unique_ptr<ui::SimpleMenuModel> context_menu_model_;
-+  std::unique_ptr<views::MenuRunner> menu_runner_;
-+};
-+
-+#endif  // CHROME_BROWSER_UI_VIEWS_TABS_VERTICAL_DIA_FOLDERS_VIEW_H_
+ source_set("vertical") {
+   sources = [
+     "top_container_button.h",
 --- /dev/null
 +++ b/chrome/browser/ui/views/tabs/vertical/dia_folders_view.cc
 @@ -0,0 +1,387 @@
@@ -998,345 +802,538 @@ layout (VerticalTabStripRegionView) and Zen/frameless mode:
 +
 +BEGIN_METADATA(DiaFoldersView)
 +END_METADATA
---- a/chrome/browser/ui/views/tabs/vertical/BUILD.gn
-+++ b/chrome/browser/ui/views/tabs/vertical/BUILD.gn
-@@ -5,5 +5,34 @@
- import("//chrome/common/features.gni")
- 
-+source_set("dia_sidebar") {
-+  sources = [
-+    "dia_folders_view.cc",
-+    "dia_folders_view.h",
-+    "dia_pinned_apps_view.cc",
-+    "dia_pinned_apps_view.h",
-+    "dia_workspace_switcher_view.cc",
-+    "dia_workspace_switcher_view.h",
-+  ]
-+  deps = [
-+    "//base",
-+    "//chrome/app:command_ids",
-+    "//chrome/browser/ui:browser_commands",
-+    "//chrome/browser/ui:layout_constants",
-+    "//chrome/browser/ui/browser_window:public",
-+    "//chrome/browser/ui/color:color_headers",
-+    "//chrome/browser/ui/helium:workspace_service",
-+    "//chrome/browser/ui/tabs:tab_strip",
-+    "//components/tabs:public",
-+    "//content/public/browser",
-+    "//ui/base",
-+    "//ui/base/metadata",
-+    "//ui/color",
-+    "//ui/gfx",
-+    "//ui/views",
-+    "//url",
-+  ]
-+}
+--- /dev/null
++++ b/chrome/browser/ui/views/tabs/vertical/dia_folders_view.h
+@@ -0,0 +1,74 @@
++// Copyright 2026 The Helium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
 +
- source_set("vertical") {
-   sources = [
-     "top_container_button.h",
---- a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h
-+++ b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h
-@@ -28,15 +28,21 @@
- #include "ui/base/interaction/element_tracker.h"
- #include "ui/base/metadata/metadata_header_macros.h"
-+#include "base/scoped_observation.h"
-+#include "chrome/browser/ui/helium/workspace_service.h"
-+#include "ui/base/accelerators/accelerator.h"
- #include "ui/events/event_handler.h"
- #include "ui/gfx/geometry/insets.h"
- #include "ui/gfx/geometry/point.h"
- #include "ui/views/accessible_pane_view.h"
- #include "ui/views/controls/resize_area_delegate.h"
- #include "ui/views/focus/focus_manager.h"
- #include "ui/views/layout/delegating_layout_manager.h"
- 
- class BrowserView;
-+class DiaFoldersView;
-+class DiaPinnedAppsView;
-+class DiaWorkspaceSwitcherView;
- class VerticalTabStripBottomContainer;
- class VerticalTabStripFocusSwipeController;
- class ShadowFrameView;
-@@ -54,10 +60,12 @@ class VerticalTabStripRegionView final
-     : public BaseTabStripRegionView,
-       public views::ResizeAreaDelegate,
-       public OmniboxTabHelper::Observer,
-       public tabs::VerticalTabStripStateController::Delegate,
-       public OrganizerPanelHost,
--      public views::LayoutDelegate {
-+      public views::LayoutDelegate,
-+      public WorkspaceService::Observer,
-+      public ui::AcceleratorTarget {
-   METADATA_HEADER(VerticalTabStripRegionView, BaseTabStripRegionView)
- 
-  public:
-@@ -186,9 +194,22 @@ class VerticalTabStripRegionView final
-   void AddTabStripView(std::unique_ptr<views::View> view) override;
-   std::unique_ptr<views::View> RemoveTabStripView(views::View* view) override;
- 
-+  // WorkspaceService::Observer:
-+  void OnActiveWorkspaceChanged(const WorkspaceId& old_id,
-+                                const WorkspaceId& new_id) override;
-+  void OnWorkspacesChanged() override;
-+  void OnTabWorkspaceChanged(tabs::TabInterface* tab,
-+                             const WorkspaceId& old_id,
-+                             const WorkspaceId& new_id) override;
++#ifndef CHROME_BROWSER_UI_VIEWS_TABS_VERTICAL_DIA_FOLDERS_VIEW_H_
++#define CHROME_BROWSER_UI_VIEWS_TABS_VERTICAL_DIA_FOLDERS_VIEW_H_
 +
-+  // ui::AcceleratorTarget:
-+  bool AcceleratorPressed(const ui::Accelerator& accelerator) override;
-+  bool CanHandleAccelerators() const override;
++#include <memory>
++#include <string>
 +
-   void OnCollapseStateChanged(
-       tabs::VerticalTabStripCollapseState collapse_state);
-+  void SyncWorkspaceTabVisibility();
- 
-   void OnAnimationProgressed(const BrowserAnimationController* controller,
-                              BrowserAnimationUpdate status);
-@@ -231,14 +252,21 @@ class VerticalTabStripRegionView final
-   raw_ptr<views::View> content_area_view_ = nullptr;
-+  raw_ptr<DiaWorkspaceSwitcherView> dia_workspace_switcher_ = nullptr;
-+  raw_ptr<DiaPinnedAppsView> dia_pinned_apps_ = nullptr;
-+  raw_ptr<DiaFoldersView> dia_folders_view_ = nullptr;
-+  raw_ptr<views::View> dia_apps_separator_ = nullptr;
-   // Whether a leading exclusion exists due to window controls.
-   bool has_leading_exclusion_ = false;
-   FloatingStyle floating_style_ = FloatingStyle::kNone;
-   int floating_corner_radius_ = 0;
-   bool floating_below_toolbar_ = false;
- 
-   // Padding around the content area, set by UpdateInteriorMargin().
-   gfx::Insets interior_margin_;
- 
-+  base::ScopedObservation<WorkspaceService, WorkspaceService::Observer>
-+      workspace_observation_{this};
++#include "base/memory/raw_ptr.h"
++#include "ui/base/metadata/metadata_header_macros.h"
++#include "ui/views/context_menu_controller.h"
++#include "ui/views/controls/textfield/textfield_controller.h"
++#include "ui/views/layout/flex_layout_view.h"
 +
-   raw_ptr<VerticalTabStripBottomContainer> bottom_button_container_ = nullptr;
-   raw_ptr<views::View> gemini_button_ = nullptr;
-   raw_ptr<views::ResizeArea> resize_area_ = nullptr;
---- a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
-+++ b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
-@@ -54,9 +54,16 @@
- #include "chrome/browser/ui/views/tabs/common/unpinned_tab_container_view.h"
-+#include "chrome/browser/ui/views/tabs/common/split_tab_view.h"
-+#include "chrome/browser/ui/views/tabs/common/tab_view.h"
- #include "chrome/browser/ui/views/tabs/organizer/organizer_panel_view.h"
- #include "chrome/browser/ui/views/tabs/shared/drop_arrow.h"
-+#include "chrome/browser/ui/views/tabs/vertical/dia_folders_view.h"
++class BrowserWindowInterface;
++class WorkspaceService;
++
++namespace ui {
++class SimpleMenuModel;
++}  // namespace ui
++
++namespace views {
++class MenuRunner;
++class Textfield;
++}  // namespace views
++
++// Renders collapsible sidebar folders (WorkspaceFolder) with nested pinned
++// tabs (no close 'x' button; unpin/detach only), followed by the horizontal
++// divider with "Clear", "+ New Tab", and "Reopen Last Closed Tab" actions.
++class DiaFoldersView : public views::FlexLayoutView,
++                       public views::ContextMenuController,
++                       public views::TextfieldController {
++  METADATA_HEADER(DiaFoldersView, views::FlexLayoutView)
++
++ public:
++  DiaFoldersView(WorkspaceService* workspace_service,
++                 BrowserWindowInterface* browser);
++  DiaFoldersView(const DiaFoldersView&) = delete;
++  DiaFoldersView& operator=(const DiaFoldersView&) = delete;
++  ~DiaFoldersView() override;
++
++  void Refresh();
++  void SetCollapsed(bool collapsed);
++
++  // views::ContextMenuController:
++  void ShowContextMenuForViewImpl(
++      views::View* source,
++      const gfx::Point& point,
++      ui::mojom::MenuSourceType source_type) override;
++
++  // views::TextfieldController:
++  bool HandleKeyEvent(views::Textfield* sender,
++                      const ui::KeyEvent& key_event) override;
++
++ private:
++  void ShowFolderContextMenu(const std::string& folder_id,
++                             const gfx::Point& screen_point);
++  void BeginRenameFolder(const std::string& folder_id);
++  void CommitRenameFolder();
++  void CancelRenameFolder();
++
++  raw_ptr<WorkspaceService> workspace_service_ = nullptr;
++  raw_ptr<BrowserWindowInterface> browser_ = nullptr;
++  bool collapsed_ = false;
++  std::string renaming_folder_id_;
++  raw_ptr<views::Textfield> rename_field_ = nullptr;
++  std::unique_ptr<ui::SimpleMenuModel::Delegate> menu_delegate_;
++  std::unique_ptr<ui::SimpleMenuModel> context_menu_model_;
++  std::unique_ptr<views::MenuRunner> menu_runner_;
++};
++
++#endif  // CHROME_BROWSER_UI_VIEWS_TABS_VERTICAL_DIA_FOLDERS_VIEW_H_
+--- /dev/null
++++ b/chrome/browser/ui/views/tabs/vertical/dia_pinned_apps_view.cc
+@@ -0,0 +1,185 @@
++// Copyright 2026 The Helium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
 +#include "chrome/browser/ui/views/tabs/vertical/dia_pinned_apps_view.h"
-+#include "chrome/browser/ui/views/tabs/vertical/dia_workspace_switcher_view.h"
- #include "chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_bottom_container.h"
- #include "chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_focus_swipe_controller.h"
- #include "chrome/browser/ui/web_applications/app_browser_controller.h"
-+#include "ui/events/keycodes/keyboard_codes.h"
-+#include "ui/views/focus/focus_manager.h"
- #include "chrome/grit/generated_resources.h"
- #include "components/tabs/public/tab_group.h"
-@@ -160,6 +167,27 @@ VerticalTabStripRegionView::VerticalTabS
-   const int region_horizontal_padding =
-       GetLayoutConstant(LayoutConstant::kVerticalTabStripHorizontalPadding);
- 
-+  WorkspaceService* workspace_service =
-+      WorkspaceService::From(browser_view->browser());
-+  dia_workspace_switcher_ = content_area_view_->AddChildView(
-+      std::make_unique<DiaWorkspaceSwitcherView>(workspace_service));
-+  dia_pinned_apps_ = content_area_view_->AddChildView(
-+      std::make_unique<DiaPinnedAppsView>(workspace_service));
-+  dia_folders_view_ = content_area_view_->AddChildView(
-+      std::make_unique<DiaFoldersView>(workspace_service,
-+                                       browser_view->browser()));
-+  auto* const dia_separator =
-+      content_area_view_->AddChildView(std::make_unique<FrameSeparator>());
-+  dia_separator->SetProperty(
-+      views::kMarginsKey, gfx::Insets::VH(2, region_horizontal_padding));
-+  dia_separator->SetColorId(kColorTabDividerFrameActive);
-+  dia_separator->SetInactiveColorId(kColorTabDividerFrameInactive);
-+  dia_apps_separator_ = dia_separator;
-+  dia_apps_separator_->SetVisible(dia_pinned_apps_->GetVisible());
-+  if (workspace_service) {
-+    workspace_observation_.Observe(workspace_service);
-+  }
 +
-   bottom_button_container_ = content_area_view_->AddChildView(
-       std::make_unique<VerticalTabStripBottomContainer>(
-           state_controller_, root_action_item, browser_view->browser(),
-@@ -214,7 +242,10 @@ VerticalTabStripRegionView::VerticalTabS
-   SetNotifyEnterExitOnChild(true);
-   UpdateInteriorMargin();
- }
- 
- VerticalTabStripRegionView::~VerticalTabStripRegionView() {
-+  if (views::FocusManager* focus_manager = GetFocusManager()) {
-+    focus_manager->UnregisterAccelerators(this);
-+  }
-   for (const auto& lock : hover_locks_) {
-@@ -355,11 +386,23 @@ void VerticalTabStripRegionView::AddedTo
-   BaseTabStripRegionView::AddedToWidget();
-   paint_as_active_subscription_ =
-       GetWidget()->RegisterPaintAsActiveChangedCallback(base::BindRepeating(
-           &VerticalTabStripRegionView::HandlePaintAsActiveChanged,
-           base::Unretained(this)));
-   if (GetFocusManager()) {
-     GetFocusManager()->AddFocusChangeListener(&focus_listener_);
-+    for (int i = 0; i < 9; ++i) {
-+      GetFocusManager()->RegisterAccelerator(
-+          ui::Accelerator(
-+              static_cast<ui::KeyboardCode>(ui::VKEY_1 + i),
-+              ui::EF_PLATFORM_ACCELERATOR),
-+          ui::AcceleratorManager::kHighPriority, this);
-+      GetFocusManager()->RegisterAccelerator(
-+          ui::Accelerator(
-+              static_cast<ui::KeyboardCode>(ui::VKEY_NUMPAD1 + i),
-+              ui::EF_PLATFORM_ACCELERATOR),
-+          ui::AcceleratorManager::kHighPriority, this);
-+    }
-   }
- }
- 
- void VerticalTabStripRegionView::RemovedFromWidget() {
-@@ -835,7 +881,8 @@ void VerticalTabStripRegionView::AddTabS
-               base::Unretained(this)));
- 
-   OnCollapseStateChanged(state_controller_->GetCollapseState());
-+  SyncWorkspaceTabVisibility();
- }
- 
- std::unique_ptr<views::View> VerticalTabStripRegionView::RemoveTabStripView(
-@@ -866,6 +913,15 @@ void VerticalTabStripRegionView::OnColla
-   if (tab_strip_view()) {
-     tab_strip_view()->SetCollapsedState(collapsed);
-   }
-+  if (dia_workspace_switcher_) {
-+    dia_workspace_switcher_->SetCollapsed(collapsed);
-+  }
-+  if (dia_pinned_apps_) {
-+    dia_pinned_apps_->SetCollapsed(collapsed);
-+  }
-+  if (dia_folders_view_) {
-+    dia_folders_view_->SetCollapsed(collapsed);
-+  }
- 
-   if (state == tabs::VerticalTabStripCollapseState::kExpanded ||
-       state == tabs::VerticalTabStripCollapseState::kCollapsed) {
-@@ -873,5 +929,111 @@ void VerticalTabStripRegionView::OnColla
-   }
- }
- 
-+void VerticalTabStripRegionView::OnActiveWorkspaceChanged(
-+    const WorkspaceId& old_id,
-+    const WorkspaceId& new_id) {
-+  if (dia_workspace_switcher_) {
-+    dia_workspace_switcher_->Refresh();
-+  }
-+  if (dia_pinned_apps_) {
-+    dia_pinned_apps_->Refresh();
-+    if (dia_apps_separator_) {
-+      dia_apps_separator_->SetVisible(dia_pinned_apps_->GetVisible());
-+    }
-+  }
-+  if (dia_folders_view_) {
-+    dia_folders_view_->Refresh();
-+  }
-+  SyncWorkspaceTabVisibility();
-+}
++#include <string>
 +
-+void VerticalTabStripRegionView::OnWorkspacesChanged() {
-+  if (dia_workspace_switcher_) {
-+    dia_workspace_switcher_->Refresh();
-+  }
-+  if (dia_pinned_apps_) {
-+    dia_pinned_apps_->Refresh();
-+    if (dia_apps_separator_) {
-+      dia_apps_separator_->SetVisible(dia_pinned_apps_->GetVisible());
-+    }
-+  }
-+  if (dia_folders_view_) {
-+    dia_folders_view_->Refresh();
-+  }
-+  SyncWorkspaceTabVisibility();
-+}
++#include "base/functional/bind.h"
++#include "base/hash/hash.h"
++#include "base/strings/string_util.h"
++#include "base/strings/utf_string_conversions.h"
++#include "chrome/browser/ui/color/chrome_color_id.h"
++#include "chrome/browser/ui/helium/workspace_service.h"
++#include "chrome/browser/ui/layout_constants.h"
++#include "components/tabs/public/tab_interface.h"
++#include "content/public/browser/web_contents.h"
++#include "ui/base/metadata/metadata_impl_macros.h"
++#include "ui/color/color_provider.h"
++#include "ui/gfx/canvas.h"
++#include "ui/gfx/geometry/insets.h"
++#include "ui/views/background.h"
++#include "ui/views/border.h"
++#include "ui/views/controls/button/label_button.h"
++#include "ui/views/controls/highlight_path_generator.h"
++#include "ui/views/view_class_properties.h"
++#include "url/gurl.h"
 +
-+void VerticalTabStripRegionView::OnTabWorkspaceChanged(
-+    tabs::TabInterface* tab,
-+    const WorkspaceId& old_id,
-+    const WorkspaceId& new_id) {
-+  if (dia_pinned_apps_) {
-+    dia_pinned_apps_->Refresh();
-+  }
-+  SyncWorkspaceTabVisibility();
-+}
++namespace {
 +
-+bool VerticalTabStripRegionView::AcceleratorPressed(
-+    const ui::Accelerator& accelerator) {
-+  auto* workspace_service = WorkspaceService::From(browser_view()->browser());
-+  if (!workspace_service) {
-+    return false;
-+  }
-+  const ui::KeyboardCode code = accelerator.key_code();
-+  size_t index = 0;
-+  if (code >= ui::VKEY_1 && code <= ui::VKEY_9) {
-+    index = static_cast<size_t>(code - ui::VKEY_1);
-+  } else if (code >= ui::VKEY_NUMPAD1 && code <= ui::VKEY_NUMPAD9) {
-+    index = static_cast<size_t>(code - ui::VKEY_NUMPAD1);
-+  } else {
-+    return false;
-+  }
-+  workspace_service->SwitchWorkspaceByIndex(index);
-+  return true;
-+}
++constexpr int kAppTileSize = 32;
++constexpr int kAppTileCornerRadius = 8;
++constexpr int kAppTileGap = 4;
++constexpr int kActiveDotRadius = 2;
 +
-+bool VerticalTabStripRegionView::CanHandleAccelerators() const {
-+  return GetVisible() && state_controller_ &&
-+         state_controller_->ShouldDisplayVerticalTabs();
-+}
-+
-+void VerticalTabStripRegionView::SyncWorkspaceTabVisibility() {
-+  auto* workspace_service = WorkspaceService::From(browser_view()->browser());
-+  if (!workspace_service || !tab_strip_view()) {
-+    return;
-+  }
-+  auto* scroll_view = tab_strip_view()->unpinned_tabs_scroll_view();
-+  if (!scroll_view || !scroll_view->contents()) {
-+    return;
-+  }
-+  auto is_active_tab = [workspace_service](const TabView* tv) {
-+    if (!tv) {
-+      return false;
-+    }
-+    const tabs::TabInterface* tab = tv->GetTabInterface();
-+    return !tab || workspace_service->IsTabInActiveWorkspace(tab);
++SkColor ComputeTileTint(const GURL& url) {
++  const uint32_t h = base::PersistentHash(url.host());
++  constexpr SkColor kPalette[] = {
++      SkColorSetRGB(0x5E, 0x81, 0xAC), SkColorSetRGB(0xA3, 0xBE, 0x8C),
++      SkColorSetRGB(0xB4, 0x8E, 0xAD), SkColorSetRGB(0xD0, 0x87, 0x70),
++      SkColorSetRGB(0x88, 0xC0, 0xD0), SkColorSetRGB(0xEB, 0xCB, 0x8B),
 +  };
-+  for (views::View* child : scroll_view->contents()->children()) {
-+    if (auto* tab_view = views::AsViewClass<TabView>(child)) {
-+      const tabs::TabInterface* tab = tab_view->GetTabInterface();
-+      const bool in_folder = tab && workspace_service->IsTabPinnedInFolder(tab);
-+      const bool show = is_active_tab(tab_view) && !in_folder;
-+      tab_view->SetVisible(show);
-+    } else if (auto* split_view = views::AsViewClass<SplitTabView>(child)) {
-+      // Keep SplitTabView visible if any split child tab is active in workspace.
-+      bool any_visible = false;
-+      for (views::View* sub : split_view->children()) {
-+        if (auto* sub_tab = views::AsViewClass<TabView>(sub)) {
-+          if (is_active_tab(sub_tab)) {
-+            any_visible = true;
-+          }
-+        }
-+      }
-+      split_view->SetVisible(any_visible);
-+    }
-+  }
-+  tab_strip_view()->InvalidateLayout();
++  return kPalette[h % std::size(kPalette)];
 +}
 +
- bool VerticalTabStripRegionView::IsCollapseButtonHovered() const {
---- a/chrome/browser/ui/views/frame/BUILD.gn
-+++ b/chrome/browser/ui/views/frame/BUILD.gn
-@@ -568,6 +568,8 @@ source_set("vertical_tab_strip_region_vi
-     "//chrome/browser/ui/views/tabs/common:impl",
-     "//chrome/browser/ui/views/tabs/organizer",
-     "//chrome/browser/ui/web_applications",
-+    "//chrome/browser/ui/helium:workspace_service",
-+    "//chrome/browser/ui/views/tabs/vertical:dia_sidebar",
-     "//chrome/browser/ui:view_ids",
-     "//ui/base/dragdrop:types",
-     "//ui/compositor",
++std::u16string ComputeAppMonogram(const GURL& url) {
++  std::string host = url.host();
++  if (base::StartsWith(host, "www.")) {
++    host = host.substr(4);
++  }
++  if (host.empty()) {
++    return u"A";
++  }
++  return base::ToUpperASCII(base::UTF8ToUTF16(host.substr(0, 1)));
++}
++
++class PinnedAppTileButton : public views::LabelButton {
++ public:
++  PinnedAppTileButton(PressedCallback callback,
++                      const GURL& url,
++                      bool is_open,
++                      bool is_hibernated)
++      : views::LabelButton(std::move(callback), ComputeAppMonogram(url)),
++        tint_(ComputeTileTint(url)),
++        is_open_(is_open),
++        is_hibernated_(is_hibernated) {
++    SetHorizontalAlignment(gfx::ALIGN_CENTER);
++    SetMinSize(gfx::Size(kAppTileSize, kAppTileSize));
++    SetMaxSize(gfx::Size(kAppTileSize, kAppTileSize));
++    SetFocusBehavior(FocusBehavior::ACCESSIBLE_ONLY);
++    SetBorder(views::CreateEmptyBorder(gfx::Insets(2)));
++    views::InstallRoundRectHighlightPathGenerator(this, gfx::Insets(),
++                                                  kAppTileCornerRadius);
++    label()->SetFontList(
++        label()->font_list().DeriveWithSizeDelta(1).DeriveWithWeight(
++            gfx::Font::Weight::SEMIBOLD));
++  }
++
++  void OnThemeChanged() override {
++    views::LabelButton::OnThemeChanged();
++    const uint8_t bg_alpha = is_open_ && !is_hibernated_ ? 46 : 24;
++    SetBackground(views::CreateRoundedRectBackground(
++        SkColorSetA(tint_, bg_alpha), kAppTileCornerRadius));
++    if (const auto* cp = GetColorProvider()) {
++      const SkColor fg = cp->GetColor(kColorTabForegroundActiveFrameActive);
++      SetEnabledTextColors(is_hibernated_ ? SkColorSetA(fg, 150) : fg);
++    }
++  }
++
++  void OnPaint(gfx::Canvas* canvas) override {
++    views::LabelButton::OnPaint(canvas);
++    if (is_open_) {
++      cc::PaintFlags flags;
++      flags.setAntiAlias(true);
++      flags.setColor(is_hibernated_ ? SkColorSetA(tint_, 140) : tint_);
++      canvas->DrawCircle(
++          gfx::PointF(width() / 2.0f, height() - kActiveDotRadius - 2.0f),
++          kActiveDotRadius, flags);
++    }
++  }
++
++ private:
++  SkColor tint_;
++  bool is_open_;
++  bool is_hibernated_;
++};
++
++}  // namespace
++
++DiaPinnedAppsView::DiaPinnedAppsView(WorkspaceService* workspace_service)
++    : workspace_service_(workspace_service) {
++  SetCollapseMargins(true);
++  ApplyLayoutOrientation();
++  Refresh();
++}
++
++DiaPinnedAppsView::~DiaPinnedAppsView() = default;
++
++void DiaPinnedAppsView::SetCollapsed(bool collapsed) {
++  if (collapsed_ == collapsed) {
++    return;
++  }
++  collapsed_ = collapsed;
++  ApplyLayoutOrientation();
++  Refresh();
++}
++
++void DiaPinnedAppsView::ApplyLayoutOrientation() {
++  SetOrientation(collapsed_ ? views::LayoutOrientation::kVertical
++                            : views::LayoutOrientation::kHorizontal);
++  SetMainAxisAlignment(views::LayoutAlignment::kStart);
++  SetCrossAxisAlignment(views::LayoutAlignment::kCenter);
++  SetDefault(views::kMarginsKey, gfx::Insets(kAppTileGap / 2));
++  const int h_pad =
++      GetLayoutConstant(LayoutConstant::kVerticalTabStripHorizontalPadding);
++  SetInteriorMargin(gfx::Insets::VH(4, h_pad));
++}
++
++void DiaPinnedAppsView::Refresh() {
++  RemoveAllChildViews();
++  if (!workspace_service_) {
++    SetVisible(false);
++    return;
++  }
++
++  const WorkspaceConfig* active =
++      workspace_service_->GetWorkspaceById(workspace_service_->GetActiveWorkspaceId());
++  if (!active || active->pinned_app_urls.empty()) {
++    SetVisible(false);
++    InvalidateLayout();
++    return;
++  }
++
++  SetVisible(true);
++  const auto active_tabs = workspace_service_->GetTabsInWorkspace(active->id);
++
++  for (const GURL& app_url : active->pinned_app_urls) {
++    bool is_open = false;
++    bool is_hibernated = false;
++    for (tabs::TabInterface* tab : active_tabs) {
++      content::WebContents* wc = tab ? tab->GetContents() : nullptr;
++      if (wc && wc->GetVisibleURL().EqualsIgnoringRef(app_url)) {
++        is_open = true;
++        is_hibernated = wc->WasDiscarded();
++        break;
++      }
++    }
++
++    auto tile = std::make_unique<PinnedAppTileButton>(
++        base::BindRepeating(
++            [](WorkspaceService* ws, GURL url) {
++              ws->LaunchOrFocusPinnedApp(url);
++            },
++            base::Unretained(workspace_service_), app_url),
++        app_url, is_open, is_hibernated);
++    const std::u16string tooltip = base::UTF8ToUTF16(app_url.spec());
++    tile->SetTooltipText(tooltip);
++    tile->SetAccessibleName(tooltip);
++    AddChildView(std::move(tile));
++  }
++  InvalidateLayout();
++}
++
++BEGIN_METADATA(DiaPinnedAppsView)
++END_METADATA
+--- /dev/null
++++ b/chrome/browser/ui/views/tabs/vertical/dia_pinned_apps_view.h
+@@ -0,0 +1,39 @@
++// Copyright 2026 The Helium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_UI_VIEWS_TABS_VERTICAL_DIA_PINNED_APPS_VIEW_H_
++#define CHROME_BROWSER_UI_VIEWS_TABS_VERTICAL_DIA_PINNED_APPS_VIEW_H_
++
++#include "base/memory/raw_ptr.h"
++#include "ui/base/metadata/metadata_header_macros.h"
++#include "ui/views/layout/flex_layout_view.h"
++
++class WorkspaceService;
++
++// Dedicated pinned web-apps icon rail/grid for the active workspace (e.g.
++// mail, calendar, tools). Clicking an icon launches or focuses the app in the
++// active workspace's isolated StoragePartition.
++class DiaPinnedAppsView : public views::FlexLayoutView {
++  METADATA_HEADER(DiaPinnedAppsView, views::FlexLayoutView)
++
++ public:
++  explicit DiaPinnedAppsView(WorkspaceService* workspace_service);
++  DiaPinnedAppsView(const DiaPinnedAppsView&) = delete;
++  DiaPinnedAppsView& operator=(const DiaPinnedAppsView&) = delete;
++  ~DiaPinnedAppsView() override;
++
++  // Rebuilds pinned web-app tiles for the active workspace.
++  void Refresh();
++
++  // Updates layout for collapsed vs uncollapsed sidebar width.
++  void SetCollapsed(bool collapsed);
++
++ private:
++  void ApplyLayoutOrientation();
++
++  raw_ptr<WorkspaceService> workspace_service_ = nullptr;
++  bool collapsed_ = false;
++};
++
++#endif  // CHROME_BROWSER_UI_VIEWS_TABS_VERTICAL_DIA_PINNED_APPS_VIEW_H_
+--- /dev/null
++++ b/chrome/browser/ui/views/tabs/vertical/dia_workspace_switcher_view.cc
+@@ -0,0 +1,183 @@
++// Copyright 2026 The Helium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "chrome/browser/ui/views/tabs/vertical/dia_workspace_switcher_view.h"
++
++#include <algorithm>
++#include <string>
++
++#include "base/functional/bind.h"
++#include "base/strings/string_number_conversions.h"
++#include "base/strings/utf_string_conversions.h"
++#include "chrome/browser/ui/color/chrome_color_id.h"
++#include "chrome/browser/ui/helium/workspace_service.h"
++#include "chrome/browser/ui/layout_constants.h"
++#include "ui/base/metadata/metadata_impl_macros.h"
++#include "ui/color/color_provider.h"
++#include "ui/gfx/canvas.h"
++#include "ui/gfx/geometry/insets.h"
++#include "ui/gfx/geometry/rounded_corners_f.h"
++#include "ui/views/background.h"
++#include "ui/views/border.h"
++#include "ui/views/controls/button/label_button.h"
++#include "ui/views/controls/highlight_path_generator.h"
++#include "ui/views/view_class_properties.h"
++
++namespace {
++
++constexpr int kPillCornerRadius = 8;
++constexpr int kPillHeight = 26;
++constexpr int kCollapsedPillSize = 28;
++constexpr int kPillGap = 4;
++constexpr int kAccentBarHeight = 2;
++
++class WorkspacePillButton : public views::LabelButton {
++ public:
++  WorkspacePillButton(PressedCallback callback,
++                      const std::u16string& label_text,
++                      SkColor accent_color,
++                      bool is_active,
++                      bool is_collapsed)
++      : views::LabelButton(std::move(callback), label_text),
++        accent_color_(accent_color),
++        is_active_(is_active),
++        is_collapsed_(is_collapsed) {
++    SetHorizontalAlignment(gfx::ALIGN_CENTER);
++    SetFocusBehavior(FocusBehavior::ACCESSIBLE_ONLY);
++    views::InstallRoundRectHighlightPathGenerator(this, gfx::Insets(),
++                                                  kPillCornerRadius);
++    if (is_collapsed_) {
++      SetMinSize(gfx::Size(kCollapsedPillSize, kCollapsedPillSize));
++      SetMaxSize(gfx::Size(kCollapsedPillSize, kCollapsedPillSize));
++      SetBorder(views::CreateEmptyBorder(gfx::Insets(2)));
++    } else {
++      SetMinSize(gfx::Size(28, kPillHeight));
++      SetBorder(views::CreateEmptyBorder(gfx::Insets::VH(4, 8)));
++    }
++
++    label()->SetFontList(
++        label()->font_list().DeriveWithWeight(
++            is_active_ ? gfx::Font::Weight::SEMIBOLD
++                       : gfx::Font::Weight::MEDIUM));
++  }
++
++  void OnThemeChanged() override {
++    views::LabelButton::OnThemeChanged();
++    const auto* cp = GetColorProvider();
++    if (!cp) {
++      return;
++    }
++    if (is_active_) {
++      SetBackground(views::CreateRoundedRectBackground(
++          SkColorSetA(accent_color_, 34), kPillCornerRadius));
++      SetEnabledTextColors(cp->GetColor(kColorTabForegroundActiveFrameActive));
++    } else {
++      SetBackground(nullptr);
++      SetEnabledTextColors(
++          cp->GetColor(kColorTabForegroundInactiveFrameActive));
++    }
++  }
++
++  void OnPaint(gfx::Canvas* canvas) override {
++    views::LabelButton::OnPaint(canvas);
++    if (is_active_) {
++      cc::PaintFlags flags;
++      flags.setAntiAlias(true);
++      flags.setColor(accent_color_);
++      const int bar_width = std::max(10, width() / 2);
++      const int bar_x = (width() - bar_width) / 2;
++      const int bar_y = height() - kAccentBarHeight - 1;
++      canvas->DrawRoundRect(
++          gfx::RectF(bar_x, bar_y, bar_width, kAccentBarHeight), 1.0f, flags);
++    }
++  }
++
++ private:
++  SkColor accent_color_;
++  bool is_active_;
++  bool is_collapsed_;
++};
++
++std::u16string GetWorkspaceBadgeText(const WorkspaceConfig& config,
++                                     bool collapsed) {
++  if (!config.icon.empty()) {
++    return base::UTF8ToUTF16(config.icon);
++  }
++  if (config.name.empty()) {
++    return u"W";
++  }
++  const size_t len = collapsed ? 1 : std::min<size_t>(2, config.name.size());
++  return base::UTF8ToUTF16(config.name.substr(0, len));
++}
++
++}  // namespace
++
++DiaWorkspaceSwitcherView::DiaWorkspaceSwitcherView(
++    WorkspaceService* workspace_service)
++    : workspace_service_(workspace_service) {
++  SetCollapseMargins(true);
++  ApplyLayoutOrientation();
++  Refresh();
++}
++
++DiaWorkspaceSwitcherView::~DiaWorkspaceSwitcherView() = default;
++
++void DiaWorkspaceSwitcherView::SetCollapsed(bool collapsed) {
++  if (collapsed_ == collapsed) {
++    return;
++  }
++  collapsed_ = collapsed;
++  ApplyLayoutOrientation();
++  Refresh();
++}
++
++void DiaWorkspaceSwitcherView::ApplyLayoutOrientation() {
++  SetOrientation(collapsed_ ? views::LayoutOrientation::kVertical
++                            : views::LayoutOrientation::kHorizontal);
++  SetMainAxisAlignment(views::LayoutAlignment::kStart);
++  SetCrossAxisAlignment(views::LayoutAlignment::kCenter);
++  SetDefault(views::kMarginsKey, gfx::Insets(kPillGap / 2));
++  const int h_pad =
++      GetLayoutConstant(LayoutConstant::kVerticalTabStripHorizontalPadding);
++  SetInteriorMargin(gfx::Insets::VH(4, h_pad));
++}
++
++void DiaWorkspaceSwitcherView::Refresh() {
++  RemoveAllChildViews();
++  if (!workspace_service_) {
++    SetVisible(false);
++    return;
++  }
++
++  const auto& workspaces = workspace_service_->GetWorkspaces();
++  const WorkspaceId& active_id = workspace_service_->GetActiveWorkspaceId();
++  SetVisible(!workspaces.empty());
++
++  for (size_t i = 0; i < workspaces.size(); ++i) {
++    const WorkspaceConfig& ws = workspaces[i];
++    const bool is_active = (ws.id == active_id);
++    auto button = std::make_unique<WorkspacePillButton>(
++        base::BindRepeating(&WorkspaceService::SwitchWorkspace,
++                            base::Unretained(workspace_service_), ws.id),
++        GetWorkspaceBadgeText(ws, collapsed_), ws.color, is_active, collapsed_);
++
++    std::u16string tooltip = base::UTF8ToUTF16(ws.name);
++    if (i < 9) {
++      tooltip += u" (Ctrl+" + base::NumberToString16(i + 1) + u")";
++    }
++    button->SetTooltipText(tooltip);
++    button->SetAccessibleName(tooltip);
++    if (!collapsed_) {
++      button->SetProperty(
++          views::kFlexBehaviorKey,
++          views::FlexSpecification(views::MinimumFlexSizeRule::kScaleToMinimum,
++                                   views::MaximumFlexSizeRule::kPreferred));
++    }
++    AddChildView(std::move(button));
++  }
++  InvalidateLayout();
++}
++
++BEGIN_METADATA(DiaWorkspaceSwitcherView)
++END_METADATA
+--- /dev/null
++++ b/chrome/browser/ui/views/tabs/vertical/dia_workspace_switcher_view.h
+@@ -0,0 +1,39 @@
++// Copyright 2026 The Helium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_UI_VIEWS_TABS_VERTICAL_DIA_WORKSPACE_SWITCHER_VIEW_H_
++#define CHROME_BROWSER_UI_VIEWS_TABS_VERTICAL_DIA_WORKSPACE_SWITCHER_VIEW_H_
++
++#include "base/memory/raw_ptr.h"
++#include "ui/base/metadata/metadata_header_macros.h"
++#include "ui/views/layout/flex_layout_view.h"
++
++class WorkspaceService;
++
++// Minimalist Dia-inspired workspace switcher bar rendered at the top of the
++// vertical sidebar. Displays compact workspace pills with color accents and
++// active state indicators; adapts to collapsed sidebar width.
++class DiaWorkspaceSwitcherView : public views::FlexLayoutView {
++  METADATA_HEADER(DiaWorkspaceSwitcherView, views::FlexLayoutView)
++
++ public:
++  explicit DiaWorkspaceSwitcherView(WorkspaceService* workspace_service);
++  DiaWorkspaceSwitcherView(const DiaWorkspaceSwitcherView&) = delete;
++  DiaWorkspaceSwitcherView& operator=(const DiaWorkspaceSwitcherView&) = delete;
++  ~DiaWorkspaceSwitcherView() override;
++
++  // Rebuilds workspace pills from WorkspaceService state.
++  void Refresh();
++
++  // Updates layout orientation and pill compactness for collapsed sidebar mode.
++  void SetCollapsed(bool collapsed);
++
++ private:
++  void ApplyLayoutOrientation();
++
++  raw_ptr<WorkspaceService> workspace_service_ = nullptr;
++  bool collapsed_ = false;
++};
++
++#endif  // CHROME_BROWSER_UI_VIEWS_TABS_VERTICAL_DIA_WORKSPACE_SWITCHER_VIEW_H_

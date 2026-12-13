@@ -12,7 +12,7 @@ over BrowserView instead of immediately opening a blank new tab:
 
 --- a/chrome/app/chrome_command_ids.h
 +++ b/chrome/app/chrome_command_ids.h
-@@ -305,6 +305,7 @@
+@@ -310,6 +310,7 @@
  #define IDC_SELECT_WORKSPACE_6 40716
  #define IDC_SELECT_WORKSPACE_7 40717
  #define IDC_SELECT_WORKSPACE_8 40718
@@ -22,13 +22,15 @@ over BrowserView instead of immediately opening a blank new tab:
  #define IDC_SPELLCHECK_SUGGESTION_0     41000
 --- a/chrome/browser/ui/accelerator_table.cc
 +++ b/chrome/browser/ui/accelerator_table.cc
-@@ -69,6 +69,6 @@ constexpr AcceleratorMapping kAccelerato
+@@ -68,7 +68,7 @@ constexpr AcceleratorMapping kAcceleratorMap[] = {
+     {ui::VKEY_L, ui::EF_PLATFORM_ACCELERATOR, IDC_FOCUS_LOCATION},
      {ui::VKEY_L, ui::EF_SHIFT_DOWN | ui::EF_PLATFORM_ACCELERATOR,
       IDC_TOGGLE_ZEN_MODE_TOP_CHROME_PIN},
 -    {ui::VKEY_T, ui::EF_PLATFORM_ACCELERATOR, IDC_NEW_TAB},
 +    {ui::VKEY_T, ui::EF_PLATFORM_ACCELERATOR, IDC_DIA_COMMAND_PALETTE},
      {ui::VKEY_O, ui::EF_PLATFORM_ACCELERATOR, IDC_OPEN_FILE},
      {ui::VKEY_P, ui::EF_PLATFORM_ACCELERATOR, IDC_PRINT},
+     {ui::VKEY_R, ui::EF_PLATFORM_ACCELERATOR, IDC_RELOAD},
 --- a/chrome/browser/ui/browser_command_controller.cc
 +++ b/chrome/browser/ui/browser_command_controller.cc
 @@ -76,6 +76,7 @@
@@ -39,7 +41,7 @@ over BrowserView instead of immediately opening a blank new tab:
  #include "chrome/browser/ui/lens/lens_overlay_controller.h"
  #include "chrome/browser/ui/managed_ui.h"
  #include "chrome/browser/ui/navigator/browser_navigator.h"
-@@ -1590,6 +1591,12 @@ void BrowserCommandController::HandleCom
+@@ -1617,6 +1618,12 @@ void BrowserCommandController::HandleCommandWithDisposition(
        }
        break;
      }
@@ -49,9 +51,10 @@ over BrowserView instead of immediately opening a blank new tab:
 +      }
 +      break;
 +    }
-     // Hosted App commands
-     case IDC_COPY_URL:
-@@ -2180,6 +2187,7 @@ void BrowserCommandController::InitComma
+     case IDC_OPEN_IN_CHROME:
+       OpenInChrome(browser_);
+       break;
+@@ -2192,6 +2199,7 @@ void BrowserCommandController::InitCommandState() {
    for (int cmd = IDC_SELECT_WORKSPACE_0; cmd <= IDC_SELECT_WORKSPACE_8; ++cmd) {
      command_updater_->UpdateCommandEnabled(cmd, normal_window);
    }
@@ -59,92 +62,35 @@ over BrowserView instead of immediately opening a blank new tab:
  #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
    command_updater_->UpdateCommandEnabled(IDC_SCHEDULED_RESTART_DIALOG, true);
  #endif  // BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
---- a/chrome/browser/ui/views/tabs/vertical/dia_folders_view.cc
-+++ b/chrome/browser/ui/views/tabs/vertical/dia_folders_view.cc
-@@ -361,7 +361,7 @@ void DiaFoldersView::Refresh() {
-         base::BindRepeating(
-             [](BrowserWindowInterface* b) {
-               if (b) {
-                 chrome::ExecuteCommand(b->GetBrowserForMigrationOnly(),
--                                       IDC_NEW_TAB);
-+                                       IDC_DIA_COMMAND_PALETTE);
-               }
-             },
-             base::Unretained(browser_)),
---- /dev/null
-+++ b/chrome/browser/ui/views/tabs/vertical/dia_command_palette_view.h
-@@ -0,0 +1,71 @@
-+// Copyright 2026 The Helium Authors
-+// Use of this source code is governed by a BSD-style license that can be
-+// found in the LICENSE file.
-+
-+#ifndef CHROME_BROWSER_UI_VIEWS_TABS_VERTICAL_DIA_COMMAND_PALETTE_VIEW_H_
-+#define CHROME_BROWSER_UI_VIEWS_TABS_VERTICAL_DIA_COMMAND_PALETTE_VIEW_H_
-+
-+#include <string>
-+#include <vector>
-+
-+#include "base/memory/raw_ptr.h"
-+#include "ui/base/metadata/metadata_header_macros.h"
-+#include "ui/views/controls/textfield/textfield_controller.h"
-+#include "ui/views/widget/widget_delegate.h"
-+#include "url/gurl.h"
-+
-+class BrowserWindowInterface;
-+
-+namespace views {
-+class FlexLayoutView;
-+class Textfield;
-+class View;
-+}  // namespace views
-+
-+// Centered floating modal search bar triggered by Ctrl+T or "+ New Tab".
-+// Displays live suggestions from open workspace tabs, pinned/folder URLs,
-+// bookmarks, and direct URL/search fallback, opening in the active workspace.
-+class DiaCommandPaletteView : public views::WidgetDelegateView,
-+                              public views::TextfieldController {
-+  METADATA_HEADER(DiaCommandPaletteView, views::WidgetDelegateView)
-+
-+ public:
-+  struct SuggestionItem {
-+    std::u16string title;
-+    std::u16string subtitle;
-+    std::u16string action_input;
-+    GURL url;
-+  };
-+
-+  static void Show(views::View* anchor_view, BrowserWindowInterface* browser);
-+
-+  explicit DiaCommandPaletteView(BrowserWindowInterface* browser);
-+  DiaCommandPaletteView(const DiaCommandPaletteView&) = delete;
-+  DiaCommandPaletteView& operator=(const DiaCommandPaletteView&) = delete;
-+  ~DiaCommandPaletteView() override;
-+
-+  // views::WidgetDelegateView:
-+  views::View* GetInitiallyFocusedView() override;
-+  void OnWidgetActivationChanged(views::Widget* widget, bool active) override;
-+
-+  // views::TextfieldController:
-+  void ContentsChanged(views::Textfield* sender,
-+                       const std::u16string& new_contents) override;
-+  bool HandleKeyEvent(views::Textfield* sender,
-+                      const ui::KeyEvent& key_event) override;
-+
-+ private:
-+  void UpdateSuggestions(const std::u16string& query);
-+  void RebuildSuggestionRows();
-+  void ExecuteSelected();
-+  void Dismiss();
-+
-+  raw_ptr<BrowserWindowInterface> browser_ = nullptr;
-+  raw_ptr<views::Textfield> search_field_ = nullptr;
-+  raw_ptr<views::View> divider_ = nullptr;
-+  raw_ptr<views::FlexLayoutView> results_container_ = nullptr;
-+  std::vector<SuggestionItem> suggestions_;
-+  size_t selected_index_ = 0;
-+};
-+
-+#endif  // CHROME_BROWSER_UI_VIEWS_TABS_VERTICAL_DIA_COMMAND_PALETTE_VIEW_H_
+--- a/chrome/browser/ui/views/tabs/vertical/BUILD.gn
++++ b/chrome/browser/ui/views/tabs/vertical/BUILD.gn
+@@ -7,6 +7,8 @@ import("//chrome/common/features.gni")
+ 
+ source_set("dia_sidebar") {
+   sources = [
++    "dia_command_palette_view.cc",
++    "dia_command_palette_view.h",
+     "dia_folders_view.cc",
+     "dia_folders_view.h",
+     "dia_pinned_apps_view.cc",
+@@ -16,13 +18,17 @@ source_set("dia_sidebar") {
+   ]
+   deps = [
+     "//base",
++    "//base:i18n",
+     "//chrome/app:command_ids",
++    "//chrome/browser/bookmarks",
++    "//chrome/browser/profiles:profile",
+     "//chrome/browser/ui:browser_commands",
+     "//chrome/browser/ui:layout_constants",
+     "//chrome/browser/ui/browser_window:public",
+     "//chrome/browser/ui/color:color_headers",
+     "//chrome/browser/ui/helium:workspace_service",
+     "//chrome/browser/ui/tabs:tab_strip",
++    "//components/bookmarks/browser",
+     "//components/tabs:public",
+     "//content/public/browser",
+     "//ui/base",
 --- /dev/null
 +++ b/chrome/browser/ui/views/tabs/vertical/dia_command_palette_view.cc
 @@ -0,0 +1,328 @@
@@ -476,30 +422,88 @@ over BrowserView instead of immediately opening a blank new tab:
 +
 +BEGIN_METADATA(DiaCommandPaletteView)
 +END_METADATA
---- a/chrome/browser/ui/views/tabs/vertical/BUILD.gn
-+++ b/chrome/browser/ui/views/tabs/vertical/BUILD.gn
-@@ -7,7 +7,9 @@ import("//chrome/common/features.gni")
- source_set("dia_sidebar") {
-   sources = [
-+    "dia_command_palette_view.cc",
-+    "dia_command_palette_view.h",
-     "dia_folders_view.cc",
-     "dia_folders_view.h",
-     "dia_pinned_apps_view.cc",
-@@ -16,13 +18,17 @@ source_set("dia_sidebar") {
-   deps = [
-     "//base",
-+    "//base:i18n",
-     "//chrome/app:command_ids",
-+    "//chrome/browser/bookmarks",
-+    "//chrome/browser/profiles:profile",
-     "//chrome/browser/ui:browser_commands",
-     "//chrome/browser/ui:layout_constants",
-     "//chrome/browser/ui/browser_window:public",
-     "//chrome/browser/ui/color:color_headers",
-     "//chrome/browser/ui/helium:workspace_service",
-     "//chrome/browser/ui/tabs:tab_strip",
-+    "//components/bookmarks/browser",
-     "//components/tabs:public",
-     "//content/public/browser",
-     "//ui/base",
+--- /dev/null
++++ b/chrome/browser/ui/views/tabs/vertical/dia_command_palette_view.h
+@@ -0,0 +1,71 @@
++// Copyright 2026 The Helium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_UI_VIEWS_TABS_VERTICAL_DIA_COMMAND_PALETTE_VIEW_H_
++#define CHROME_BROWSER_UI_VIEWS_TABS_VERTICAL_DIA_COMMAND_PALETTE_VIEW_H_
++
++#include <string>
++#include <vector>
++
++#include "base/memory/raw_ptr.h"
++#include "ui/base/metadata/metadata_header_macros.h"
++#include "ui/views/controls/textfield/textfield_controller.h"
++#include "ui/views/widget/widget_delegate.h"
++#include "url/gurl.h"
++
++class BrowserWindowInterface;
++
++namespace views {
++class FlexLayoutView;
++class Textfield;
++class View;
++}  // namespace views
++
++// Centered floating modal search bar triggered by Ctrl+T or "+ New Tab".
++// Displays live suggestions from open workspace tabs, pinned/folder URLs,
++// bookmarks, and direct URL/search fallback, opening in the active workspace.
++class DiaCommandPaletteView : public views::WidgetDelegateView,
++                              public views::TextfieldController {
++  METADATA_HEADER(DiaCommandPaletteView, views::WidgetDelegateView)
++
++ public:
++  struct SuggestionItem {
++    std::u16string title;
++    std::u16string subtitle;
++    std::u16string action_input;
++    GURL url;
++  };
++
++  static void Show(views::View* anchor_view, BrowserWindowInterface* browser);
++
++  explicit DiaCommandPaletteView(BrowserWindowInterface* browser);
++  DiaCommandPaletteView(const DiaCommandPaletteView&) = delete;
++  DiaCommandPaletteView& operator=(const DiaCommandPaletteView&) = delete;
++  ~DiaCommandPaletteView() override;
++
++  // views::WidgetDelegateView:
++  views::View* GetInitiallyFocusedView() override;
++  void OnWidgetActivationChanged(views::Widget* widget, bool active) override;
++
++  // views::TextfieldController:
++  void ContentsChanged(views::Textfield* sender,
++                       const std::u16string& new_contents) override;
++  bool HandleKeyEvent(views::Textfield* sender,
++                      const ui::KeyEvent& key_event) override;
++
++ private:
++  void UpdateSuggestions(const std::u16string& query);
++  void RebuildSuggestionRows();
++  void ExecuteSelected();
++  void Dismiss();
++
++  raw_ptr<BrowserWindowInterface> browser_ = nullptr;
++  raw_ptr<views::Textfield> search_field_ = nullptr;
++  raw_ptr<views::View> divider_ = nullptr;
++  raw_ptr<views::FlexLayoutView> results_container_ = nullptr;
++  std::vector<SuggestionItem> suggestions_;
++  size_t selected_index_ = 0;
++};
++
++#endif  // CHROME_BROWSER_UI_VIEWS_TABS_VERTICAL_DIA_COMMAND_PALETTE_VIEW_H_
+--- a/chrome/browser/ui/views/tabs/vertical/dia_folders_view.cc
++++ b/chrome/browser/ui/views/tabs/vertical/dia_folders_view.cc
+@@ -367,7 +367,7 @@ void DiaFoldersView::Refresh() {
+             [](BrowserWindowInterface* b) {
+               if (b) {
+                 chrome::ExecuteCommand(b->GetBrowserForMigrationOnly(),
+-                                       IDC_NEW_TAB);
++                                       IDC_DIA_COMMAND_PALETTE);
+               }
+             },
+             base::Unretained(browser_)),

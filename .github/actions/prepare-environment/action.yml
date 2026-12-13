@@ -17,6 +17,20 @@ runs:
         Invoke-WebRequest 'https://go.microsoft.com/fwlink/?linkid=2370315' -OutFile "$env:RUNNER_TEMP\winsdksetup.exe"
         $installer = Start-Process "$env:RUNNER_TEMP\winsdksetup.exe" -ArgumentList '/quiet', '/norestart', '/features', '+' -Wait -PassThru
         if ($installer.ExitCode -notin @(0, 3010)) { throw "Windows SDK installation failed: $($installer.ExitCode)" }
+    - name: Free disk space
+      shell: pwsh
+      run: |
+        # Chromium needs far more than the ~80 GB free on a fresh runner.
+        "C:\Android","C:\Program Files (x86)\Android","C:\Program Files\Android",
+        "C:\Program Files\MongoDB","C:\Program Files\PostgreSQL","C:\Strawberry",
+        "C:\Program Files\Microsoft SDKs\Azure","C:\Program Files (x86)\Microsoft SDKs\Azure",
+        "C:\hostedtoolcache\windows\Java_Temurin-Hotspot_jdk","C:\hostedtoolcache\windows\go",
+        "C:\hostedtoolcache\windows\Ruby","C:\hostedtoolcache\windows\PyPy",
+        "C:\ProgramData\chocolatey\lib","C:\Julia","C:\SeleniumWebDrivers",
+        "C:\Users\runneradmin\.dotnet","C:\Users\runneradmin\.cargo","C:\Users\runneradmin\.rustup",
+        "C:\Rust","C:\Program Files\Docker" |
+          Where-Object { Test-Path $_ } | ForEach-Object { cmd /c rmdir /s /q "$_" }
+        Get-PSDrive C | ForEach-Object { "C: free {0:N1} GB" -f ($_.Free / 1GB) }
     - name: Init
       shell: pwsh
       run: Copy-Item -Path . -Destination "C:\helium-windows" -Recurse

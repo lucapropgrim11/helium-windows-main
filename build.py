@@ -13,6 +13,7 @@ Helium build script for Windows
 """
 
 import argparse
+import shutil
 import time
 
 from scripts import DOWNLOAD_CACHE, OUT_DIR, SOURCE_TREE, gn, remoteexec, source
@@ -118,6 +119,9 @@ def main():
     # In CI, later stages resume from the previous stage's build tree.
     if not args.ci or not (SOURCE_TREE / 'BUILD.gn').exists():
         prepare_source(args)
+        if args.ci:
+            # Tarballs are only needed for extraction; the runner disk is tight.
+            shutil.rmtree(DOWNLOAD_CACHE, ignore_errors=True)
 
     if not args.ci or not OUT_DIR.exists():
         gn.write_args(args.arm, args.dev)

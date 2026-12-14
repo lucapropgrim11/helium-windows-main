@@ -19,9 +19,9 @@ def _apply(patch, reverse):
 
 
 def main(base):
-    diff = subprocess.run(['git', 'diff', '--name-only', base, 'HEAD', '--', 'patches/custom'],
-                          cwd=ROOT_DIR, check=True, capture_output=True, text=True)
-    changed = sorted(diff.stdout.split())
+    # Later patches edit files made by earlier ones, so a changed patch can only
+    # be reversed if everything after it is reversed too: redo the whole set.
+    changed = sorted(p.relative_to(ROOT_DIR).as_posix() for p in (ROOT_DIR / 'patches/custom').glob('*.patch'))
     print('changed patches:', changed)
     for path in reversed(changed):
         old = subprocess.run(['git', 'show', f'{base}:{path}'], cwd=ROOT_DIR, capture_output=True)

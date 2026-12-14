@@ -487,7 +487,7 @@
 +  }
 +
 +  NavigateParams params(browser_window_, url, ui::PAGE_TRANSITION_AUTO_BOOKMARK);
-+  params.disposition = WindowOpenDisposition::NEW_FOREGROUND_TAB;
++  params.disposition = WindowOpenDisposition::kNewForegroundTab;
 +  Navigate(&params);
 +  return params.navigated_or_inserted_contents;
 +}
@@ -709,7 +709,7 @@
 +    }
 +  }
 +  NavigateParams params(browser_window_, url, ui::PAGE_TRANSITION_TYPED);
-+  params.disposition = WindowOpenDisposition::NEW_FOREGROUND_TAB;
++  params.disposition = WindowOpenDisposition::kNewForegroundTab;
 +  Navigate(&params);
 +  return params.navigated_or_inserted_contents;
 +}
@@ -757,7 +757,7 @@
 +    return nullptr;
 +  }
 +  NavigateParams params(browser_window_, target_url, ui::PAGE_TRANSITION_TYPED);
-+  params.disposition = WindowOpenDisposition::NEW_FOREGROUND_TAB;
++  params.disposition = WindowOpenDisposition::kNewForegroundTab;
 +  Navigate(&params);
 +  return params.navigated_or_inserted_contents;
 +}
@@ -1021,7 +1021,7 @@
 +
 +  NavigateParams params(browser_window_, GURL("chrome://newtab/"),
 +                        ui::PAGE_TRANSITION_TYPED);
-+  params.disposition = WindowOpenDisposition::NEW_FOREGROUND_TAB;
++  params.disposition = WindowOpenDisposition::kNewForegroundTab;
 +  Navigate(&params);
 +}
 --- a/chrome/browser/ui/browser_window/public/browser_window_features.h
@@ -1082,10 +1082,11 @@
        "//chrome/browser/ui/send_tab_to_self",
 --- a/chrome/browser/ui/tabs/tab_strip_model.h
 +++ b/chrome/browser/ui/tabs/tab_strip_model.h
-@@ -1188,6 +1188,17 @@ class TabStripModel {
+@@ -1188,6 +1188,19 @@ class TabStripModel {
    std::vector<tabs::TabHandle> GetTabsDiscardedByCommand(
        tabs::TabHandle context_tab) const;
  
++ public:
 +  void SetActiveWorkspaceId(const std::string& workspace_id);
 +  const std::string& GetActiveWorkspaceId() const;
 +  void SetTabWorkspaceId(int index, const std::string& workspace_id);
@@ -1097,6 +1098,7 @@
 +  std::vector<int> GetTabIndicesInWorkspace(const std::string& workspace_id) const;
 +  bool IsTabInActiveWorkspace(int index) const;
 +
++ private:
    // Returns true if the specified WebContents is a New Tab at the end of
    // the tabstrip. We check for this because opener relationships are _not_
    // forgotten for the New Tab page opened as a result of a New Tab gesture

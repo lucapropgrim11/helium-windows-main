@@ -164,7 +164,7 @@
 +  if (!dm || dm->InProgressCount() == 0) {
 +    return false;
 +  }
-+  std::vector<download::DownloadItem*> items;
++  content::DownloadManager::DownloadVector items;
 +  dm->GetAllDownloads(&items);
 +  for (download::DownloadItem* item : items) {
 +    if (item->GetState() == download::DownloadItem::IN_PROGRESS &&

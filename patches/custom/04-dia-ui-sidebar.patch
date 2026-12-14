@@ -320,14 +320,13 @@ layout (VerticalTabStripRegionView) and Zen/frameless mode:
  class VerticalTabStripBottomContainer;
  class VerticalTabStripFocusSwipeController;
  class ShadowFrameView;
-@@ -58,7 +64,9 @@ class VerticalTabStripRegionView final
+@@ -58,7 +64,8 @@ class VerticalTabStripRegionView final
        public OmniboxTabHelper::Observer,
        public tabs::VerticalTabStripStateController::Delegate,
        public OrganizerPanelHost,
 -      public views::LayoutDelegate {
 +      public views::LayoutDelegate,
-+      public WorkspaceService::Observer,
-+      public ui::AcceleratorTarget {
++      public WorkspaceService::Observer {
    METADATA_HEADER(VerticalTabStripRegionView, BaseTabStripRegionView)
  
   public:
@@ -343,7 +342,7 @@ layout (VerticalTabStripRegionView) and Zen/frameless mode:
 +                             const WorkspaceId& old_id,
 +                             const WorkspaceId& new_id) override;
 +
-+  // ui::AcceleratorTarget:
++  // views::View:
 +  bool AcceleratorPressed(const ui::Accelerator& accelerator) override;
 +  bool CanHandleAccelerators() const override;
 +
@@ -438,7 +437,7 @@ layout (VerticalTabStripRegionView) and Zen/frameless mode:
 +#include "components/tabs/public/tab_interface.h"
 +#include "content/public/browser/web_contents.h"
 +#include "ui/base/metadata/metadata_impl_macros.h"
-+#include "ui/base/models/simple_menu_model.h"
++#include "ui/menus/simple_menu_model.h"
 +#include "ui/color/color_provider.h"
 +#include "ui/events/event.h"
 +#include "ui/events/keycodes/keyboard_codes.h"
@@ -505,7 +504,7 @@ layout (VerticalTabStripRegionView) and Zen/frameless mode:
 +};
 +
 +std::u16string FormatUrlLabel(const GURL& url) {
-+  std::string host = url.host();
++  std::string host(url.host());
 +  if (host.empty()) {
 +    return base::UTF8ToUTF16(url.spec());
 +  }
@@ -804,7 +803,7 @@ layout (VerticalTabStripRegionView) and Zen/frameless mode:
 +END_METADATA
 --- /dev/null
 +++ b/chrome/browser/ui/views/tabs/vertical/dia_folders_view.h
-@@ -0,0 +1,74 @@
+@@ -0,0 +1,71 @@
 +// Copyright 2026 The Helium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -819,14 +818,11 @@ layout (VerticalTabStripRegionView) and Zen/frameless mode:
 +#include "ui/base/metadata/metadata_header_macros.h"
 +#include "ui/views/context_menu_controller.h"
 +#include "ui/views/controls/textfield/textfield_controller.h"
++#include "ui/menus/simple_menu_model.h"
 +#include "ui/views/layout/flex_layout_view.h"
 +
 +class BrowserWindowInterface;
 +class WorkspaceService;
-+
-+namespace ui {
-+class SimpleMenuModel;
-+}  // namespace ui
 +
 +namespace views {
 +class MenuRunner;
@@ -881,7 +877,7 @@ layout (VerticalTabStripRegionView) and Zen/frameless mode:
 +#endif  // CHROME_BROWSER_UI_VIEWS_TABS_VERTICAL_DIA_FOLDERS_VIEW_H_
 --- /dev/null
 +++ b/chrome/browser/ui/views/tabs/vertical/dia_pinned_apps_view.cc
-@@ -0,0 +1,185 @@
+@@ -0,0 +1,189 @@
 +// Copyright 2026 The Helium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -928,7 +924,7 @@ layout (VerticalTabStripRegionView) and Zen/frameless mode:
 +}
 +
 +std::u16string ComputeAppMonogram(const GURL& url) {
-+  std::string host = url.host();
++  std::string host(url.host());
 +  if (base::StartsWith(host, "www.")) {
 +    host = host.substr(4);
 +  }
@@ -939,6 +935,8 @@ layout (VerticalTabStripRegionView) and Zen/frameless mode:
 +}
 +
 +class PinnedAppTileButton : public views::LabelButton {
++  METADATA_HEADER(PinnedAppTileButton, views::LabelButton)
++
 + public:
 +  PinnedAppTileButton(PressedCallback callback,
 +                      const GURL& url,
@@ -971,8 +969,7 @@ layout (VerticalTabStripRegionView) and Zen/frameless mode:
 +    }
 +  }
 +
-+  void OnPaint(gfx::Canvas* canvas) override {
-+    views::LabelButton::OnPaint(canvas);
++  void PaintButtonContents(gfx::Canvas* canvas) override {
 +    if (is_open_) {
 +      cc::PaintFlags flags;
 +      flags.setAntiAlias(true);
@@ -988,6 +985,9 @@ layout (VerticalTabStripRegionView) and Zen/frameless mode:
 +  bool is_open_;
 +  bool is_hibernated_;
 +};
++
++BEGIN_METADATA(PinnedAppTileButton)
++END_METADATA
 +
 +}  // namespace
 +
@@ -1111,7 +1111,7 @@ layout (VerticalTabStripRegionView) and Zen/frameless mode:
 +#endif  // CHROME_BROWSER_UI_VIEWS_TABS_VERTICAL_DIA_PINNED_APPS_VIEW_H_
 --- /dev/null
 +++ b/chrome/browser/ui/views/tabs/vertical/dia_workspace_switcher_view.cc
-@@ -0,0 +1,183 @@
+@@ -0,0 +1,187 @@
 +// Copyright 2026 The Helium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -1147,6 +1147,8 @@ layout (VerticalTabStripRegionView) and Zen/frameless mode:
 +constexpr int kAccentBarHeight = 2;
 +
 +class WorkspacePillButton : public views::LabelButton {
++  METADATA_HEADER(WorkspacePillButton, views::LabelButton)
++
 + public:
 +  WorkspacePillButton(PressedCallback callback,
 +                      const std::u16string& label_text,
@@ -1193,8 +1195,7 @@ layout (VerticalTabStripRegionView) and Zen/frameless mode:
 +    }
 +  }
 +
-+  void OnPaint(gfx::Canvas* canvas) override {
-+    views::LabelButton::OnPaint(canvas);
++  void PaintButtonContents(gfx::Canvas* canvas) override {
 +    if (is_active_) {
 +      cc::PaintFlags flags;
 +      flags.setAntiAlias(true);
@@ -1212,6 +1213,9 @@ layout (VerticalTabStripRegionView) and Zen/frameless mode:
 +  bool is_active_;
 +  bool is_collapsed_;
 +};
++
++BEGIN_METADATA(WorkspacePillButton)
++END_METADATA
 +
 +std::u16string GetWorkspaceBadgeText(const WorkspaceConfig& config,
 +                                     bool collapsed) {

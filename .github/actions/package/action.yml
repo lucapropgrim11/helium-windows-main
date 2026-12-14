@@ -57,7 +57,7 @@ runs:
     - name: Sign and package release
       id: release
       shell: pwsh
-      working-directory: C:\helium-windows
+      working-directory: D:\helium-windows
       env:
         TARGET_ARCH: ${{ inputs.arch == 'arm64' && 'arm64' || 'x64' }}
         AZURE_TENANT_ID: ${{ inputs.azure-tenant-id }}
@@ -82,7 +82,7 @@ runs:
         } else {
           python package.py
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          "artifacts=C:\helium-windows\build" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "artifacts=D:\helium-windows\build" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
         }
 
     - name: Upload symbols
@@ -90,9 +90,9 @@ runs:
       with:
         name: helium-windows-${{ inputs.arch }}-symbols
         path: |
-          C:\helium-windows\build\src\out\Default\*.pdb
-          C:\helium-windows\build\src\out\Default\*.exe
-          C:\helium-windows\build\src\out\Default\*.dll
+          D:\helium-windows\build\src\out\Default\*.pdb
+          D:\helium-windows\build\src\out\Default\*.exe
+          D:\helium-windows\build\src\out\Default\*.dll
         if-no-files-found: error
         retention-days: 4
         overwrite: true

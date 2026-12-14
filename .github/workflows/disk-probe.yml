@@ -1,0 +1,18 @@
+name: Disk probe
+on: workflow_dispatch
+jobs:
+  probe:
+    runs-on: windows-2025
+    steps:
+      - shell: pwsh
+        run: |
+          Get-PSDrive -PSProvider FileSystem | ForEach-Object { "{0}: used {1:N1} free {2:N1} GB" -f $_.Name, ($_.Used/1GB), ($_.Free/1GB) }
+          foreach ($p in 'C:\Program Files','C:\Program Files (x86)','C:\ProgramData','C:\hostedtoolcache','C:\Users','C:\Windows','C:\Android','C:\msys64','C:\Strawberry','C:\Julia','C:\Rust','C:\SeleniumWebDrivers','C:\vcpkg','C:\Miniconda','C:\npm','C:\tools','C:\mingw64') {
+            if (Test-Path $p) {
+              "== $p"
+              Get-ChildItem $p -Force -ErrorAction SilentlyContinue | ForEach-Object {
+                $s = (Get-ChildItem $_.FullName -Recurse -Force -File -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum
+                [pscustomobject]@{GB=[math]::Round($s/1GB,1); Name=$_.FullName}
+              } | Where-Object { $_.GB -ge 1 } | Sort-Object GB -Descending | ForEach-Object { "{0,6} {1}" -f $_.GB, $_.Name }
+            }
+          }

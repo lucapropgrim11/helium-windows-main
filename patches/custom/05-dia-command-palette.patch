@@ -488,12 +488,11 @@ over BrowserView instead of immediately opening a blank new tab:
 +#endif  // CHROME_BROWSER_UI_VIEWS_TABS_VERTICAL_DIA_COMMAND_PALETTE_VIEW_H_
 --- a/chrome/browser/ui/views/tabs/vertical/dia_folders_view.cc
 +++ b/chrome/browser/ui/views/tabs/vertical/dia_folders_view.cc
-@@ -367,7 +367,7 @@ void DiaFoldersView::Refresh() {
+@@ -363,6 +363,6 @@ void DiaFoldersView::Refresh() {
              [](BrowserWindowInterface* b) {
                if (b) {
-                 chrome::ExecuteCommand(b->GetBrowserForMigrationOnly(),
--                                       IDC_NEW_TAB);
-+                                       IDC_DIA_COMMAND_PALETTE);
+-                chrome::ExecuteCommand(b, IDC_NEW_TAB);
++                chrome::ExecuteCommand(b, IDC_DIA_COMMAND_PALETTE);
                }
              },
              base::Unretained(browser_)),

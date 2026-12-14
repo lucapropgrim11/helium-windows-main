@@ -92,6 +92,8 @@ def autoninja(targets, jobs=None, timeout=None):
     command = [sys.executable, 'third_party\\depot_tools\\autoninja.py']
     if jobs is not None:
         command += ['-j', jobs]
-    command += ['-C', 'out\\Default', *targets]
+    # Debug aid for CI resume runs, e.g. HELIUM_NINJA_ARGS="-k 0".
+    command += os.environ.get('HELIUM_NINJA_ARGS', '').split()
+    command += ['-C', 'out\\Default', *(os.environ.get('HELIUM_TARGETS', '').split() or targets)]
 
     run_build_process(*command, cwd=SOURCE_TREE, timeout=timeout)

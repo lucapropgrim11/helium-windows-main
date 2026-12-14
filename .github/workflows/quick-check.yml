@@ -1,0 +1,49 @@
+name: Quick compile check
+on:
+  workflow_dispatch:
+    inputs:
+      run-id:
+        description: 'Run id holding a build-artifact-x86_64 to resume from'
+        required: true
+      base-sha:
+        description: 'Commit that run was built from'
+        required: true
+      targets:
+        description: 'Space-separated ninja targets (empty: release targets)'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  check:
+    runs-on: windows-2025
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: ./.github/actions/prepare-environment
+      - name: Restore build tree
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download ${{ inputs.run-id }} --repo ${{ github.repository }} -n build-artifact-x86_64 -D D:\helium-windows\build
+          7z x D:\helium-windows\build\artifacts.zip -oD:\helium-windows\build -y | Select-Object -Last 3
+          Remove-Item D:\helium-windows\build\artifacts.zip
+      - name: Re-apply changed patches
+        shell: pwsh
+        working-directory: D:\helium-windows
+        run: python -m scripts.resume_overlay ${{ inputs.base-sha }}
+      - name: Build
+        shell: pwsh
+        working-directory: D:\helium-windows
+        env:
+          HELIUM_NINJA_ARGS: -k 0
+          HELIUM_TARGETS: ${{ inputs.targets }}
+        run: python build.py --ci ([DateTimeOffset]::UtcNow.ToUnixTimeSeconds())

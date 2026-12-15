@@ -28,6 +28,14 @@ async function run() {
         await exec.exec('7z', ['x', 'D:\\helium-windows\\build\\artifacts.zip',
             '-oD:\\helium-windows\\build', '-y']);
         await io.rmRF('D:\\helium-windows\\build\\artifacts.zip');
+
+        if (process.env.HELIUM_RESUME_RUN_ID) {
+            // The restored tree holds the patches of the resumed run; bring it up to this commit.
+            const { stdout } = await exec.getExecOutput('gh', ['run', 'view', runId,
+                '--repo', process.env.GITHUB_REPOSITORY, '--json', 'headSha', '-q', '.headSha']);
+            await exec.exec('python', ['-m', 'scripts.resume_overlay', stdout.trim()],
+                { cwd: 'D:\\helium-windows' });
+        }
     }
 
     const args = ['build.py', '--ci', String(started_at)]

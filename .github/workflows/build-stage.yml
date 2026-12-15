@@ -54,6 +54,8 @@ jobs:
         with:
           submodules: recursive
           persist-credentials: false
+          # resume_overlay needs the patches of the resumed run's commit.
+          fetch-depth: ${{ inputs.resume-run-id != '' && '0' || '1' }}
       - uses: ./.github/actions/prepare-environment
       - uses: ./.github/actions/stage
         id: stage

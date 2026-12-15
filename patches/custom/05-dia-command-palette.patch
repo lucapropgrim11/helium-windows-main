@@ -1,12 +1,12 @@
 From: helium-workspace-team <dev@helium.local>
 Subject: [PATCH 05/05] Dia-inspired centered floating command palette on Ctrl+T
 
-Overrides Ctrl+T (IDC_DIA_COMMAND_PALETTE) and the sidebar "+ New Tab"
-action to open a centered floating modal search bar (DiaCommandPaletteView)
+Overrides Ctrl+T (IDC_DIA_COMMAND_PALETTE) and the workspace bar "New tab"
+menu item to open a centered floating modal search bar (DiaCommandPaletteView)
 over BrowserView instead of immediately opening a blank new tab:
 - Dark elevated rounded card (#1E1F22, 1px #34363B border, 12px radius).
 - Search/address input with live suggestions from active workspace tabs,
-  folder/pinned URLs, bookmarks, and URL/search fallback.
+  pinned URLs, bookmarks, and URL/search fallback.
 - Enter opens/focuses in the active workspace with Patch 02 isolation;
   Esc or clicking outside dismisses without opening any tab.
 
@@ -70,10 +70,10 @@ over BrowserView instead of immediately opening a blank new tab:
    sources = [
 +    "dia_command_palette_view.cc",
 +    "dia_command_palette_view.h",
-     "dia_folders_view.cc",
-     "dia_folders_view.h",
      "dia_pinned_apps_view.cc",
-@@ -16,13 +18,18 @@ source_set("dia_sidebar") {
+     "dia_pinned_apps_view.h",
+     "dia_workspace_switcher_view.cc",
+@@ -14,13 +16,18 @@ source_set("dia_sidebar") {
    ]
    deps = [
      "//base",
@@ -94,7 +94,7 @@ over BrowserView instead of immediately opening a blank new tab:
      "//ui/base",
 --- /dev/null
 +++ b/chrome/browser/ui/views/tabs/vertical/dia_command_palette_view.cc
-@@ -0,0 +1,317 @@
+@@ -0,0 +1,320 @@
 +// Copyright 2026 The Helium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -143,6 +143,8 @@ over BrowserView instead of immediately opening a blank new tab:
 +namespace {
 +
 +constexpr int kPaletteWidth = 580;
++// 5% of the palette width on every side of the search text.
++constexpr int kSearchPadding = kPaletteWidth * 5 / 100;
 +constexpr int kPaletteCornerRadius = 12;
 +constexpr size_t kMaxSuggestions = 7;
 +constexpr SkColor kCardBgColor = SkColorSetRGB(0x1E, 0x1F, 0x22);
@@ -187,7 +189,7 @@ over BrowserView instead of immediately opening a blank new tab:
 +  auto* search_row = AddChildView(std::make_unique<views::FlexLayoutView>());
 +  search_row->SetOrientation(views::LayoutOrientation::kHorizontal);
 +  search_row->SetCrossAxisAlignment(views::LayoutAlignment::kCenter);
-+  search_row->SetInteriorMargin(gfx::Insets::VH(12, 16));
++  search_row->SetInteriorMargin(gfx::Insets(kSearchPadding));
 +
 +  auto* icon_label = search_row->AddChildView(
 +      std::make_unique<views::Label>(u"\xD83D\xDD0D"));
@@ -202,9 +204,14 @@ over BrowserView instead of immediately opening a blank new tab:
 +  search_field_->SetColor(kTextPrimary);
 +  search_field_->SetFontList(
 +      search_field_->GetFontList().DeriveWithSizeDelta(2));
++  // One text line tall; kSearchPadding is the only vertical padding.
++  search_field_->SetPreferredSize(
++      gfx::Size(0, search_field_->GetFontList().GetHeight()));
++  // The orientation matters: without it the field also fills all the height.
 +  search_field_->SetProperty(
 +      views::kFlexBehaviorKey,
-+      views::FlexSpecification(views::MinimumFlexSizeRule::kScaleToZero,
++      views::FlexSpecification(views::LayoutOrientation::kHorizontal,
++                               views::MinimumFlexSizeRule::kScaleToZero,
 +                               views::MaximumFlexSizeRule::kUnbounded));
 +
 +  divider_ = AddChildView(std::make_unique<views::Separator>());
@@ -263,6 +270,11 @@ over BrowserView instead of immediately opening a blank new tab:
 +void DiaCommandPaletteView::UpdateSuggestions(const std::u16string& query) {
 +  suggestions_.clear();
 +  selected_index_ = 0;
++  // Just the search bar until something is typed.
++  if (query.empty()) {
++    RebuildSuggestionRows();
++    return;
++  }
 +  const std::u16string lower_q = base::i18n::ToLower(query);
 +
 +  if (auto* ws = WorkspaceService::From(browser_)) {
@@ -275,8 +287,7 @@ over BrowserView instead of immediately opening a blank new tab:
 +      const std::u16string title = wc->GetTitle();
 +      const GURL& url = wc->GetVisibleURL();
 +      const std::u16string host = base::UTF8ToUTF16(url.host());
-+      if (lower_q.empty() ||
-+          base::i18n::ToLower(title).find(lower_q) != std::u16string::npos ||
++      if (base::i18n::ToLower(title).find(lower_q) != std::u16string::npos ||
 +          base::i18n::ToLower(host).find(lower_q) != std::u16string::npos) {
 +        suggestions_.push_back(
 +            {title.empty() ? host : title, host,
@@ -297,8 +308,7 @@ over BrowserView instead of immediately opening a blank new tab:
 +          const std::u16string host = base::UTF8ToUTF16(url.host());
 +          const std::u16string title =
 +              fallback_title.empty() ? host : fallback_title;
-+          if (!lower_q.empty() &&
-+              base::i18n::ToLower(title).find(lower_q) ==
++          if (base::i18n::ToLower(title).find(lower_q) ==
 +                  std::u16string::npos &&
 +              base::i18n::ToLower(host).find(lower_q) ==
 +                  std::u16string::npos) {
@@ -315,16 +325,11 @@ over BrowserView instead of immediately opening a blank new tab:
 +        for (const GURL& app_url : active->pinned_app_urls) {
 +          maybe_add_url(app_url, u"");
 +        }
-+        for (const WorkspaceFolder& folder : active->folders) {
-+          for (const GURL& furl : folder.tab_urls) {
-+            maybe_add_url(furl, u"");
-+          }
-+        }
 +      }
 +    }
 +  }
 +
-+  if (!lower_q.empty() && suggestions_.size() < kMaxSuggestions) {
++  if (suggestions_.size() < kMaxSuggestions) {
 +    if (bookmarks::BookmarkModel* bm =
 +            BookmarkModelFactory::GetForBrowserContext(browser_->GetProfile())) {
 +      const std::vector<bookmarks::TitledUrlMatch> matches =
@@ -340,10 +345,8 @@ over BrowserView instead of immediately opening a blank new tab:
 +    }
 +  }
 +
-+  if (!query.empty()) {
-+    suggestions_.push_back(
-+        {query, u"Search or open URL in workspace", query, GURL()});
-+  }
++  suggestions_.push_back(
++      {query, u"Search or open URL in workspace", query, GURL()});
 +
 +  RebuildSuggestionRows();
 +}
@@ -440,7 +443,7 @@ over BrowserView instead of immediately opening a blank new tab:
 +}  // namespace views
 +
 +// Centered floating modal search bar triggered by Ctrl+T or "+ New Tab".
-+// Displays live suggestions from open workspace tabs, pinned/folder URLs,
++// Displays live suggestions from open workspace tabs, pinned URLs,
 +// bookmarks, and direct URL/search fallback, opening in the active workspace.
 +// Lives as the contents view of a views::BubbleDialogDelegate, which closes
 +// the bubble when it loses activation.
@@ -486,13 +489,14 @@ over BrowserView instead of immediately opening a blank new tab:
 +};
 +
 +#endif  // CHROME_BROWSER_UI_VIEWS_TABS_VERTICAL_DIA_COMMAND_PALETTE_VIEW_H_
---- a/chrome/browser/ui/views/tabs/vertical/dia_folders_view.cc
-+++ b/chrome/browser/ui/views/tabs/vertical/dia_folders_view.cc
-@@ -363,6 +363,6 @@ void DiaFoldersView::Refresh() {
-             [](BrowserWindowInterface* b) {
-               if (b) {
--                chrome::ExecuteCommand(b, IDC_NEW_TAB);
-+                chrome::ExecuteCommand(b, IDC_DIA_COMMAND_PALETTE);
-               }
-             },
-             base::Unretained(browser_)),
+--- a/chrome/browser/ui/views/tabs/vertical/dia_workspace_switcher_view.cc
++++ b/chrome/browser/ui/views/tabs/vertical/dia_workspace_switcher_view.cc
+@@ -228,7 +228,7 @@ void DiaWorkspaceSwitcherView::ShowAddMenu() {
+   menu_model_->AddItem(kCreateSpaceCommand, u"Create space");
+   menu_model_->AddSeparator(ui::NORMAL_SEPARATOR);
+   menu_model_->AddItem(IDC_NEW_SPLIT_TAB, u"New split");
+-  menu_model_->AddItem(IDC_NEW_TAB, u"New tab");
++  menu_model_->AddItem(IDC_DIA_COMMAND_PALETTE, u"New tab");
+   menu_runner_ = std::make_unique<views::MenuRunner>(
+       menu_model_.get(), views::MenuRunner::HAS_MNEMONICS);
+   // The "+" button is always the last child.

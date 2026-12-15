@@ -20,8 +20,13 @@ def _apply(patch, reverse):
 
 def main(base):
     # Later patches edit files made by earlier ones, so a changed patch can only
-    # be reversed if everything after it is reversed too: redo the whole set.
+    # be reversed if everything after it is reversed too: redo every patch from
+    # the first changed one on, and leave the files of earlier ones untouched.
+    # ponytail: assumes base and HEAD have the same set of patch files.
     changed = sorted(p.relative_to(ROOT_DIR).as_posix() for p in (ROOT_DIR / 'patches/custom').glob('*.patch'))
+    differ = subprocess.run(['git', 'diff', '--name-only', base, '--', 'patches/custom'],
+                            cwd=ROOT_DIR, capture_output=True, text=True, check=True).stdout.split()
+    changed = [p for p in changed if differ and p >= min(differ)]
     print('changed patches:', changed)
     for path in reversed(changed):
         old = subprocess.run(['git', 'show', f'{base}:{path}'], cwd=ROOT_DIR, capture_output=True)

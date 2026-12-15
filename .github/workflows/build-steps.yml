@@ -9,6 +9,10 @@ on:
       runs-on:
         required: true
         type: string
+      resume-run-id:
+        required: false
+        type: string
+        default: ''
     secrets:
       AZURE_TENANT_ID:
         required: false
@@ -27,8 +31,10 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 env:
+  GH_TOKEN: ${{ github.token }}
   WINSPARKLE_ED_KEY: ${{ vars.WINSPARKLE_ED_KEY }}
   WINSPARKLE_AUTHENTICODE_ORG: ${{ vars.WINSPARKLE_AUTHENTICODE_ORG }}
 
@@ -39,7 +45,8 @@ jobs:
     with:
       arch: ${{ inputs.arch }}
       runs-on: ${{ inputs.runs-on }}
-      from-artifact: false
+      from-artifact: ${{ inputs.resume-run-id != '' }}
+      resume-run-id: ${{ inputs.resume-run-id }}
 
   build-2:
     needs: build-1

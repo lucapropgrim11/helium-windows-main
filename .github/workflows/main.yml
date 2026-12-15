@@ -11,9 +11,14 @@ on:
         type: boolean
         description: 'Create a release after build is done'
         default: false
+      resume-run-id:
+        required: false
+        description: 'Run id whose build-artifact-x86_64 build-1 resumes from (skips recompiling)'
+        default: ''
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   build:
@@ -34,6 +39,7 @@ jobs:
     with:
       arch: ${{ matrix.arch }}
       runs-on: ${{ inputs.runner }}
+      resume-run-id: ${{ inputs.resume-run-id }}
 
   publish-release:
     needs: build

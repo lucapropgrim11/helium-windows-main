@@ -21,8 +21,10 @@ async function run() {
     const artifact = new DefaultArtifactClient();
     const artifactName = arm ? 'build-artifact-arm64' : 'build-artifact-x86_64';
     if (from_artifact && !upload_final) {
-        const artifactInfo = await artifact.getArtifact(artifactName);
-        await artifact.downloadArtifact(artifactInfo.artifact.id, {path: 'D:\\helium-windows\\build'});
+        // @actions/artifact stalls silently on the ~11 GB tree; gh downloads it fine.
+        const runId = process.env.HELIUM_RESUME_RUN_ID || process.env.GITHUB_RUN_ID;
+        await exec.exec('gh', ['run', 'download', runId, '--repo', process.env.GITHUB_REPOSITORY,
+            '-n', artifactName, '-D', 'D:\\helium-windows\\build']);
         await exec.exec('7z', ['x', 'D:\\helium-windows\\build\\artifacts.zip',
             '-oD:\\helium-windows\\build', '-y']);
         await io.rmRF('D:\\helium-windows\\build\\artifacts.zip');
@@ -119,4 +121,9 @@ async function run() {
     }
 }
 
-run().catch(err => core.setFailed(err.message));
+// A stalled artifact download leaves nothing pending and node exits 0 silently; fail loudly instead.
+let completed = false;
+process.on('beforeExit', () => {
+    if (!completed) core.setFailed('stage exited before finishing (stalled download?)');
+});
+run().then(() => { completed = true; }, err => core.setFailed(err.message));
